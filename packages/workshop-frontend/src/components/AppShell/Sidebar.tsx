@@ -147,7 +147,7 @@ export default function Sidebar({
               collapsed={collapsed}
             />
             <SidebarExternalItem
-              href="http://127.0.0.1:58649"
+              href="dsh://open"
               label="Glaude Gode Harness"
               icon={<Robot size={14} weight="regular" />}
               collapsed={collapsed}

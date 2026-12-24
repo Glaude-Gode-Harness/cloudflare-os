@@ -68,8 +68,9 @@ export type SidebarExternalItemProps = {
 }
 
 /**
- * An external-link nav row with the same look as SidebarItem. Opens in a new tab; it never
- * participates in the router's active state.
+ * An external-link nav row with the same look as SidebarItem. http(s) links open in a new tab;
+ * other schemes (such as the DSH app protocol) stay in this tab. It never participates in the
+ * router's active state.
  */
 export function SidebarExternalItem({
   icon,
@@ -80,8 +81,9 @@ export function SidebarExternalItem({
   return (
     <a
       href={href}
-      target="_blank"
-      rel="noopener noreferrer"
+      {...(href.startsWith('http://') || href.startsWith('https://')
+        ? { target: '_blank', rel: 'noopener noreferrer' }
+        : {})}
       title={collapsed ? label : undefined}
       className="group relative flex h-11 items-center gap-2.5 rounded-lg px-2.5 text-[14px] leading-5 font-normal text-kumo-default transition-colors hover:bg-kumo-tint md:h-8 md:text-[13px] md:leading-[18px]"
     >
