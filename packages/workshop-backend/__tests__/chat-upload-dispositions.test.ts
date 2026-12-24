@@ -180,7 +180,6 @@ describe("the upload disposition row", () => {
         path: "abandoned.txt",
         oid,
         disposition: "pending",
-        chatId: undefined,
       });
     });
   });
