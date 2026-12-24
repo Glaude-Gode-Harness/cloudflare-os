@@ -4320,6 +4320,99 @@ export type AdminChatState = {
 };
 
 /**
+ * What an uploaded file is, as the upload disclosure classifies it (spec §3). `credential-match`
+ * means the content matched a secrets pattern (see `UploadSecretPatternClass`).
+ */
+export type UploadClassification =
+  | "document"
+  | "image"
+  | "archive"
+  | "config"
+  | "credential-match"
+  | "unknown";
+
+/** What became of an uploaded file. Every upload row has exactly one of these. */
+export type UploadDisposition = "pending" | "kept" | "quarantined" | "deleted";
+
+/**
+ * Where an upload's bytes are. `d1:record` is the workspace's durable record store (the Overseer
+ * Durable Object's SQLite storage, this repository's equivalent of the spec's D1); `local-only`
+ * is reserved for bytes held only in local state; `r2://…` names an R2 object.
+ */
+export type UploadLocation = "d1:record" | "local-only" | `r2://${string}`;
+
+/** The secrets pattern class an upload matched. A finding names the class, never the value. */
+export type UploadSecretPatternClass =
+  | "private-key"
+  | "aws-access-key-id"
+  | "github-token"
+  | "openai-anthropic-key"
+  | "stripe-key"
+  | "google-api-key"
+  | "slack-token"
+  | "jwt"
+  | "dotenv-secret-assignment";
+
+/**
+ * A disposition row for one uploaded file, written when its bytes land so that an abandoned
+ * session still leaves a record (spec §3). The row is updated in place as the upload is attached
+ * to a chat (`kept` or `quarantined`) and when its chat is deleted (`deleted`); it is never
+ * removed, so `kept + quarantined + deleted + pending == total uploads` holds for the workspace.
+ *
+ * A `quarantined` row records the path, the digest and the matched pattern class, never the
+ * matched value. The file is kept, never deleted.
+ */
+export type ChatUploadDisposition = {
+  /** The row's key: `upload:<upload id>`. */
+  id: string;
+  /** The chat whose message carries the upload, once it is attached. */
+  chatId?: number;
+  /** The uploaded display name, sanitized; absent when none was supplied. */
+  name?: string;
+  /** The file's path: its declared filename until attached, then its path in the chat worktree. */
+  path: string;
+  /** SHA-1 Git blob OID of the uploaded bytes (the workspace's immutable content identity). */
+  digest: string;
+  /** The immutable Git blob holding the bytes, once known. */
+  oid?: string;
+  /** Size of the uploaded bytes. */
+  size: number;
+  mimeType: string;
+  /** When the bytes landed, as an ISO-8601 UTC instant. */
+  uploadedAt: string;
+  uploader: AiChatAuthorInfo;
+  classification: UploadClassification;
+  disposition: UploadDisposition;
+  /** When the disposition was recorded, as an ISO-8601 UTC instant. */
+  disposedAt?: string;
+  disposedBy?: AiChatAuthorInfo;
+  /** Why the disposition is what it is. Never carries a matched secret value. */
+  reason?: string;
+  location: UploadLocation;
+  /** Present only when classification is `credential-match`; names the class, not the value. */
+  secretMatch?: { patternClass: UploadSecretPatternClass };
+};
+
+/** The upload disclosure's counts, which always sum as its invariant requires. */
+export type UploadDispositionCounts = {
+  pending: number;
+  kept: number;
+  quarantined: number;
+  deleted: number;
+  total: number;
+};
+
+/** Optional display metadata a client sends with `Overseer.uploadBlob()` for an attachment. */
+export type ChatAttachmentUploadOptions = {
+  /** The client's upload id; when given, the attachment uses it as its id (and its row's). */
+  uploadId?: string;
+  /** The original display filename. */
+  name?: string;
+  /** The declared MIME type. */
+  mimeType?: string;
+};
+
+/**
  * A file sent in a chat, as Overseer.getChatAttachment() and
  * AdminWorkspaceView.listChatAttachments() list it: the message's ChatAttachmentRef without its
  * bytes. Its `oid` is a hash of those bytes, so it tells whether two attachments are the same
@@ -5614,6 +5707,13 @@ export type WorkspaceMetadata = {
    * clients to warn; absent below it. Updated as it changes by a tenth of a GB.
    */
   storageBytes?: number;
+
+  /**
+   * The upload disclosure's counts: how many uploaded files are pending, kept, quarantined and
+   * deleted, and their total. The workspace's bin shows the count live; the invariant
+   * `kept + quarantined + deleted + pending == total` always holds. Not sent to "use" sessions.
+   */
+  uploads?: UploadDispositionCounts;
 
   /**
    * Set on a workspace shared with the user as "build" while their background view of its chats
@@ -6933,8 +7033,15 @@ export interface Overseer extends RpcTarget {
    * verified, and a stream that ends short of it or runs past it fails the call and stores no
    * blob (though pieces already written may remain, unreferenced, as after any interrupted
    * write). Either way, the OID is returned only once the whole blob is durably stored.
+   *
+   * Every upload records its upload-disclosure row when its bytes land, whether or not it is ever
+   * attached to a message (see ChatUploadDisposition). Pass `options` with the attachment's
+   * display name, declared MIME type and client upload id so the row is classified and so the
+   * attachment later updates that same row; content that matches a secrets pattern is marked
+   * `credential-match` and `quarantined` at once, and is never deleted.
    */
-  uploadBlob(content: Uint8Array | { stream: ReadableStream<Uint8Array>; byteLength: number })
+  uploadBlob(content: Uint8Array | { stream: ReadableStream<Uint8Array>; byteLength: number },
+             options?: ChatAttachmentUploadOptions)
       : Promise<GitOid>;
 
   /**
@@ -6960,6 +7067,14 @@ export interface Overseer extends RpcTarget {
    * use-only sessions.
    */
   getChatAttachment(chatId: number, id: string): Promise<ChatAttachmentInfo | undefined>;
+
+  /**
+   * The workspace's upload-disclosure rows, newest upload first: every file a session uploaded
+   * and what became of it (`pending`, `kept`, `quarantined` or `deleted`), with its path,
+   * classification and location. The bin lists these; a quarantined row names the secrets
+   * pattern class it matched, never the matched value. Not available in use-only sessions.
+   */
+  listUploadDispositions(): Promise<ChatUploadDisposition[]>;
 
   /**
    * Update the title of a chat. Usually not needed as a title is generated automatically from
@@ -8417,6 +8532,11 @@ export type ChatAttachmentHandle = {
   mimeType: string;
   /** Original display filename, sanitized when sending. */
   name?: string;
+  /**
+   * The client upload id passed to `uploadBlob()`; when present the attachment keeps that id so
+   * the upload's disposition row is updated in place rather than a new row being written.
+   */
+  uploadId?: string;
 } | {
   /** Legacy staged-upload ID; new clients use a blob OID instead. */
   id: string;

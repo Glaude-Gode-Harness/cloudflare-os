@@ -25,6 +25,7 @@ import {
   type AiChatMessage,
   type AlwaysAvailableResource,
   type AiChatMetadata, type BlueprintBindingAnnotation, type BlueprintMetadata,
+  type ChatUploadDisposition,
   type BlueprintOutput, type ChatGadgetPinRecord, type ChatTimelineHead, type CollaboratorRole, type GadgetUpstream,
   type GatekeeperCreationSpec, type PermissionEdge, type WorkpieceId,
 } from "@gadgets/workshop-shared/api";
@@ -1554,6 +1555,9 @@ export function makeOverseerStorage(storage: DurableObjectStorage) {
       //       ActionRecord.heldForReview.
       //  12 = every connection has a creationSpec (see migrateToCreationSpecs() in
       //       overseer-migrations.ts).
+      //  13 = the upload disclosure: `uploadDispositions` holds one row per uploaded file from
+      //       the moment its bytes land (see chat-upload-dispositions.ts and
+      //       migrateToUploadDispositions() in overseer-migrations.ts).
       version: 0,
 
       // The workspace title. (Each chat, gatekeeper, and gadget has its own title, elsewhere.)
@@ -2042,6 +2046,16 @@ export function makeOverseerStorage(storage: DurableObjectStorage) {
             return record.state.type === "staged" ? record.state.uploadedAt : null;
           },
         },
+      }),
+
+      // The upload disclosure: one row per uploaded file, keyed `upload:<upload id>` (see
+      // chat-upload-dispositions.ts). Written when the bytes land, so an abandoned session leaves
+      // its row; updated in place when the upload is attached (`kept` or `quarantined`) and when
+      // its chat is deleted (`deleted`). Rows are never deleted, so the invariant
+      // `kept + quarantined + deleted + pending == total uploads` always holds. A quarantined
+      // row records the path, the digest and the pattern class, never the matched value.
+      uploadDispositions: collection<ChatUploadDisposition>()({
+        primaryKey: "id",
       }),
 
       // Non-owner collaborators' observer identities, reserved at their first admission and kept,

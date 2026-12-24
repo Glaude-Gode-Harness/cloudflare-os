@@ -29,7 +29,7 @@ import type { UserDurableObject } from "../user";
  * new workspace is born at (so it has nothing to migrate). The migrations themselves name
  * their versions literally, since each one's source and target are fixed for good.
  */
-export const OVERSEER_STORAGE_VERSION = 12;
+export const OVERSEER_STORAGE_VERSION = 13;
 
 /**
  * The most chat messages that migrateToBlueprintUpstreams() reads, over all of a workspace's
@@ -584,4 +584,18 @@ export function migrateToCreationSpecs(host: OverseerMigrationHost): void {
     });
   }
   host.storage.version.put(12);
+}
+
+/**
+ * Version 12 -> 13: the upload disclosure's `uploadDispositions` collection exists. A new
+ * collection starts empty, so there is nothing to convert. Uploads made before this version have
+ * no disposition row: the disclosure is written when an upload's bytes land, and no earlier
+ * upload recorded what it was or that it existed.
+ */
+export function migrateToUploadDispositions(host: OverseerMigrationHost): void {
+  if (host.storage.version.get() !== 12) return;
+  host.storage.version.put(13);
+  host.logger.info("enabled the upload disclosure", {
+    event: "storage.migration.upload-dispositions.completed",
+  });
 }
