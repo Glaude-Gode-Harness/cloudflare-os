@@ -1,4 +1,4 @@
-import { ADMIN_ACCESS_ERROR_CODES, ADMIN_CONNECTION_ID, UNRESOLVED_GATEKEEPER_TARGET, AdminApi, AdminAuditPage, AdminAuditQuery, AdminAuditStats, AdminAuditStatsQuery, AdminFormat, AdminFormatPatch, AdminInspectOptions, AdminModel, AdminResourceVendor, AdminSettingChange, AdminSettingMethod, AdminSettingsView, AdminUserPage, AdminUserQuery, AdminUserView, AdminVia, AdminWorkspaceAccess, AdminWorkspaceInspectOptions, AdminWorkspacePage, AdminWorkspaceQuery, AdminWorkspaceView, AdminWriteAction, AdminWriteArgs, AiModelConfig, AiModelProvider, AmbientGatekeeperMode, BannerColor, BlueprintPublicInfo, DeploymentUpdateStatus, GatewayModel, GatewayModelLevelTest, GatewayModelMode, GatewayModelSettings, GatewayModelTest, MAX_ADMIN_AUDIT_RETENTION_DAYS, MAX_ANNOUNCEMENT_LENGTH, MAX_INSTANCE_INSTRUCTIONS_LENGTH, MAX_SITE_NAME_LENGTH, MAX_UPDATE_CHECK_INTERVAL_MINUTES, MAX_UPDATE_HOURS, ReasoningLevel, SUGGESTED_MODELS, createAdminAccessError, getAdminAccessErrorCode, getAdminGrantErrorCode, isAdminWorkspaceAccess, isAmbientGatekeeperMode, isBannerColor, isHexColor, ADMIN_CONTENT_REQUEST_LIFETIME_SECONDS, ADMIN_GRANT_ERROR_CODES, AdminContentRequest, AdminGrantMethod, MAX_ADMIN_AUDIT_ARG_LENGTH, MAX_PENDING_CONTENT_REQUESTS, createAdminGrantError, ADMIN_LIST_MAX_LIMIT, AdminContentRequestQuery, AdminFeedbackReport, AdminFeedbackReportPage, AdminFeedbackReportQuery, FeedbackReportEntry, FeedbackReportPriority, FeedbackReportStatus, MAX_FEEDBACK_REPORT_RETENTION_DAYS, AiChatAuthorInfo, FeedbackReportClaimOptions, NamedUser, AdminAgentOrigin, FEEDBACK_REPORT_ERROR_CODES, createFeedbackReportError } from '@gadgets/workshop-shared/api';
+import { ADMIN_ACCESS_ERROR_CODES, ADMIN_CONNECTION_ID, UNRESOLVED_GATEKEEPER_TARGET, AdminApi, AdminAuditPage, AdminAuditQuery, AdminAuditStats, AdminAuditStatsQuery, AdminFormat, AdminFormatPatch, AdminInspectOptions, AdminModel, AdminResourceVendor, AdminSettingChange, AdminSettingMethod, AdminSettingsView, AdminUserPage, AdminUserQuery, AdminUserView, AdminVia, AdminWorkspaceAccess, AdminWorkspaceInspectOptions, AdminWorkspacePage, AdminWorkspaceQuery, AdminWorkspaceView, AdminWriteAction, AdminWriteArgs, AiModelConfig, AiModelProvider, AmbientGatekeeperMode, BannerColor, BlueprintPublicInfo, DeploymentUpdateStatus, GatewayModel, GatewayModelLevelTest, GatewayModelMode, GatewayModelSettings, GatewayModelTest, MAX_ADMIN_AUDIT_RETENTION_DAYS, MAX_ANNOUNCEMENT_LENGTH, MAX_INSTANCE_INSTRUCTIONS_LENGTH, MAX_SITE_NAME_LENGTH, MAX_UPDATE_CHECK_INTERVAL_MINUTES, MAX_UPDATE_HOURS, ReasoningLevel, SUGGESTED_MODELS, createAdminAccessError, getAdminAccessErrorCode, getAdminGrantErrorCode, isAdminWorkspaceAccess, isAmbientGatekeeperMode, isBannerColor, isHexColor, ADMIN_CONTENT_REQUEST_LIFETIME_SECONDS, ADMIN_GRANT_ERROR_CODES, AdminContentRequest, AdminGrantMethod, MAX_ADMIN_AUDIT_ARG_LENGTH, MAX_PENDING_CONTENT_REQUESTS, createAdminGrantError, ADMIN_LIST_MAX_LIMIT, AdminContentRequestQuery, AdminFeedbackReport, AdminFeedbackReportPage, AdminFeedbackReportQuery, FeedbackReportEntry, FeedbackReportPriority, FeedbackReportStatus, MAX_FEEDBACK_REPORT_RETENTION_DAYS, AiChatAuthorInfo, FeedbackReportClaimOptions, NamedUser, AdminAgentOrigin, FEEDBACK_REPORT_ERROR_CODES, createFeedbackReportError, DispositionLedgerPage, DispositionLedgerQuery } from '@gadgets/workshop-shared/api';
 import { GatekeeperVendor, getResourceTypeId, findResourceType } from '@gadgets/workshop-shared/gatekeeper';
 import { DurableObject } from 'cloudflare:workers';
 import { RpcTarget, type RpcStub } from 'capnweb';
@@ -26,6 +26,7 @@ import { isDeploymentAdmin, isSuperAdmin } from './auth/config.js';
 import { bundledBlueprintsManifestVersion, installBundledBlueprints } from './bundled-blueprints.js';
 import { BUNDLED_BLUEPRINTS } from './generated/bundled-blueprints.js';
 import { type DeployServiceInstall, NO_ANSWER, type VersionAnswer, deployServiceInstall, deploymentUpdateStatus, fetchLatestRelease, updateCheckDue } from './deployment-updates.js';
+import { readDispositionLedger } from './disposition-projection.js';
 
 const logger = createWorkshopLogger("workshop.admin.settings");
 
@@ -1990,6 +1991,14 @@ export class AdminApiImpl extends RpcTarget implements AdminApi {
     let days = adminAuditStatsDays(options.days);
     return await this.audits.getByName("").stats(
         { days, kind: options.kind }, await this.#retentionDays());
+  }
+
+  /**
+   * Read-only: the D1 projection of the disposition ledger (see disposition-projection.ts and
+   * migrations/README.md). The Overseer DO storage remains the system of record.
+   */
+  async listDispositionLedger(options: DispositionLedgerQuery = {}): Promise<DispositionLedgerPage> {
+    return await readDispositionLedger(this.env.DISPOSITION_DB, options);
   }
 
   // The retention the committed config and the environment give now: the log prunes with it, so a

@@ -2198,7 +2198,7 @@ export default function GadgetEditor() {
 
         </div>
         <div className="ml-1 flex shrink-0 items-center gap-2">
-          <UploadBin overseer={overseer.stub} counts={metadata.uploads} />
+          <UploadBin overseer={overseer.stub} counts={metadata.artifacts} />
           {metadata.storageBytes !== undefined && (
             <WorkspaceStorageIndicator storageBytes={metadata.storageBytes} />
           )}

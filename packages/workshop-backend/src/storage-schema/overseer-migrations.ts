@@ -23,13 +23,14 @@ import { retryOnDoReset } from "../do-retry";
 import { commitIdentityForAuthor, type WorkspaceGitCache } from "../git-cache";
 import type { createWorkshopLogger } from "../observability";
 import type { UserDurableObject } from "../user";
+import { upsertDispositionLedgerRows } from "../disposition-projection";
 
 /**
  * The current storage schema version: the one the last migration below stamps, and the one a
  * new workspace is born at (so it has nothing to migrate). The migrations themselves name
  * their versions literally, since each one's source and target are fixed for good.
  */
-export const OVERSEER_STORAGE_VERSION = 15;
+export const OVERSEER_STORAGE_VERSION = 16;
 
 /**
  * The most chat messages that migrateToBlueprintUpstreams() reads, over all of a workspace's
@@ -48,6 +49,9 @@ export interface OverseerMigrationHost {
 
   /** The workspace's storage. */
   storage: OverseerStorage;
+
+  /** The Worker env, for the D1 projection the storage version-16 migration backfills. */
+  env: Cloudflare.Env;
 
   /** The workspace's git store, which receives the commits the git migration writes. */
   gitCache: WorkspaceGitCache;
@@ -637,5 +641,27 @@ export function migrateQuarantinedToFlagged(host: OverseerMigrationHost): void {
   });
   host.logger.info("renamed the old v0.1 quarantine disposition to flagged", {
     event: "storage.migration.flagged-disposition.completed",
+  });
+}
+
+/**
+ * Version 15 -> 16: backfill the existing Durable Object ledger rows (`uploadDispositions` +
+ * `workspaceArtifacts`) into the D1 projection (see disposition-projection.ts and
+ * migrations/0001_disposition_ledger.sql). The DO storage remains the system of record; this is a
+ * one-time upsert of every existing row, idempotent if the migration is retried. It is
+ * asynchronous because it writes D1, so the Overseer runs it under blockConcurrencyWhile before
+ * accepting requests. The D1 schema must already be applied (wrangler d1 migrations apply).
+ */
+export async function migrateDispositionLedgerBackfill(host: OverseerMigrationHost): Promise<void> {
+  if (host.storage.version.get() !== 15) return;
+  const rows = [
+    ...host.storage.uploadDispositions.list(),
+    ...host.storage.workspaceArtifacts.list(),
+  ];
+  await upsertDispositionLedgerRows(host.env.DISPOSITION_DB, host.ctx.id.toString(), rows);
+  host.storage.version.put(16);
+  host.logger.info("backfilled the disposition ledger into the D1 projection", {
+    event: "storage.migration.disposition-ledger.completed",
+    oidCount: rows.length,
   });
 }

@@ -3822,6 +3822,20 @@ export interface AdminApi {
   getAdminAuditStats(options?: AdminAuditStatsQuery): Promise<AdminAuditStats>;
 
   /**
+   * Read the upload/artifact disposition ledger's D1 projection (the joinable read model for
+   * audit, NOC and trajectory consumers; the Overseer Durable Object remains the system of
+   * record). Newest first by `uploadedAt`, then `id`, filtered by `workspaceId`, `disposition`
+   * and `kind` when given. `records` is the projected row in the unified WorkspaceArtifact shape
+   * plus `workspaceId` and `projectedAt`; `counts` is one row per workspace (only the workspace
+   * filter narrows it) carrying the invariant `kept + flagged + quarantined + deleted + pending
+   * == total`, and this refuses to answer with an error if any workspace's projection fails that
+   * invariant. `total` is the number of records matching the filters, before limit/offset.
+   * Rejects a `limit` outside 1..DISPOSITION_LEDGER_MAX_LIMIT, a negative/non-integer `offset`, a
+   * malformed workspace id, or an unknown disposition or kind. Read-only.
+   */
+  listDispositionLedger(options?: DispositionLedgerQuery): Promise<DispositionLedgerPage>;
+
+  /**
    * Set how much of a workspace and of a user's account inspectWorkspace() and inspectUser() may
    * show (see ADMIN_WORKSPACE_ACCESS_LEVELS), DEFAULT_ADMIN_WORKSPACE_ACCESS by default. Throws
    * for a value that is not a level, and for a level above the deployment's maximum
@@ -4508,6 +4522,52 @@ export type PublishedWorkspaceArtifact = {
 export type WorkspaceArtifactContent = {
   artifact: WorkspaceArtifact;
   content: Uint8Array;
+};
+
+/** Default number of disposition-ledger records one read returns. */
+export const DISPOSITION_LEDGER_DEFAULT_LIMIT = 100;
+/** Most disposition-ledger records one read may return. */
+export const DISPOSITION_LEDGER_MAX_LIMIT = 500;
+
+/**
+ * One row of the disposition ledger's D1 projection: the unified WorkspaceArtifact row, plus the
+ * owning workspace (its Overseer DO id) and when the projection last wrote it. The Overseer's
+ * Durable Object storage is the system of record; this is the joinable read model.
+ */
+export type DispositionLedgerRecord = WorkspaceArtifact & {
+  workspaceId: string;
+  projectedAt: string;
+};
+
+/** Per-workspace disposition counts from the projection, with the ledger invariant's verdict. */
+export type DispositionLedgerCounts = UploadDispositionCounts & {
+  workspaceId: string;
+  /** `kept + flagged + quarantined + deleted + pending == total`. */
+  invariantHolds: boolean;
+};
+
+/** Filters for AdminApi.listDispositionLedger(). The filters combine. */
+export type DispositionLedgerQuery = {
+  /** Only this workspace (the Overseer DO id), at most 128 characters. */
+  workspaceId?: string;
+  /** Only rows in this disposition. */
+  disposition?: UploadDisposition;
+  /** Only rows of this kind: a user upload or a published artifact. */
+  kind?: WorkspaceArtifactKind;
+  /** Page size, 1..DISPOSITION_LEDGER_MAX_LIMIT; DISPOSITION_LEDGER_DEFAULT_LIMIT when absent. */
+  limit?: number;
+  /** Records to skip, a non-negative whole number; 0 when absent. */
+  offset?: number;
+};
+
+/** One page of the disposition ledger's D1 projection. */
+export type DispositionLedgerPage = {
+  /** The matching records, newest first. */
+  records: DispositionLedgerRecord[];
+  /** Per-workspace counts (narrowed only by workspaceId), each asserting the invariant. */
+  counts: DispositionLedgerCounts[];
+  /** How many records match the filters, before limit/offset. */
+  total: number;
 };
 
 /** The workspace artifact ledger's counts, the same five dispositions as uploads. */

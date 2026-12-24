@@ -69,8 +69,9 @@ import {
   migrateToGitStorage,
   migrateToHeldStaging, migrateToMultiGadget, migrateToRejectedOrphans, migrateToSpawnerBindings,
   migrateToUploadDispositions, migrateToWorkpieceTypes, migrateToWorkspaceArtifacts,
-  migrateQuarantinedToFlagged,
+  migrateQuarantinedToFlagged, migrateDispositionLedgerBackfill,
 } from "./storage-schema/overseer-migrations";
+import { DispositionProjector } from "./disposition-projection";
 import type { Usage } from "@earendil-works/pi-ai";
 import {
   AiModelGatekeeperProps,
@@ -1141,6 +1142,9 @@ type ChatStateReaders = {
 class OverseerImpl implements AgentHooks {
   public storage: OverseerStorage;
   readonly logger: ReturnType<typeof createWorkshopLogger>;
+  // Write-through queue for the D1 projection of the disposition ledger (see
+  // disposition-projection.ts); the DO's storage is the system of record.
+  #dispositionProjection: DispositionProjector;
 
   // Identifies this DO instance. Sent to chat subscribers so they can detect a full server
   // restart (see AiChatSubscriber.streamGeneration). A timestamp suffices since a DO won't
@@ -2731,6 +2735,8 @@ class OverseerImpl implements AgentHooks {
 
   constructor(public ctx: DurableObjectState, public env: Cloudflare.Env) {
     this.logger = logger.with({ gadgetId: ctx.id.toString() });
+    this.#dispositionProjection = new DispositionProjector(
+      this.ctx, this.env, this.ctx.id.toString(), this.logger);
     this.storage = makeOverseerStorage(ctx.storage);
     this.gitCache = new WorkspaceGitCache(this.storage, {
       pull: (gatekeeperId, oids, hints) => this.#pullGitObjects(gatekeeperId, oids, hints),
@@ -2844,6 +2850,9 @@ class OverseerImpl implements AgentHooks {
       // The old v0.1 secrets-match rows were `quarantined`; the disposition rename moves them to
       // `flagged` (identified, still readable, owner notified) in both ledger collections.
       migrateQuarantinedToFlagged(this);
+      // Backfill the existing ledger rows into the D1 projection once (the DO stays the system
+      // of record). Asynchronous because it writes D1; blockConcurrencyWhile holds requests.
+      await migrateDispositionLedgerBackfill(this);
       if (this.storage.deleting.get() || this.#userUpdatesQueued()) {
         this.#userUpdatesRetryAt = this.#scheduledAlarm ?? Date.now() + 1_000;
         this.#updateAlarm();
@@ -8859,10 +8868,12 @@ class OverseerImpl implements AgentHooks {
       // An idempotent retry of the same upload: keep the disposition already recorded.
       return;
     }
-    this.storage.uploadDispositions.put(buildUploadIngestRecord({
+    const row = buildUploadIngestRecord({
       ...input,
       ...(existing !== undefined ? { uploadedAt: existing.uploadedAt } : {}),
-    }));
+    });
+    this.storage.uploadDispositions.put(row);
+    this.#dispositionProjection.record(row);
   }
 
   /** The workspace's upload rows, newest upload first, for the bin. */
@@ -8874,6 +8885,19 @@ class OverseerImpl implements AgentHooks {
   /** The disclosure's counts; throws if its invariant does not hold. */
   uploadDispositionCounts(): UploadDispositionCounts {
     return countUploadDispositions(this.storage.uploadDispositions.list());
+  }
+
+  /** Queue one already-stored ledger row for the D1 projection (see disposition-projection.ts). */
+  recordDispositionProjection(row: ChatUploadDisposition): void {
+    this.#dispositionProjection.record(row);
+  }
+
+  /**
+   * Wait for every queued D1 projection write of this workspace. Rejects if D1 refused one (the
+   * rows stay queued); the DO storage remains the system of record.
+   */
+  async flushDispositionProjection(): Promise<void> {
+    await this.#dispositionProjection.flush();
   }
 
   // =======================================================================================
@@ -8936,6 +8960,7 @@ class OverseerImpl implements AgentHooks {
       ...(secretPatternClass !== undefined ? { secretPatternClass } : {}),
     });
     this.storage.workspaceArtifacts.put(row);
+    this.#dispositionProjection.record(row);
     return publishedArtifact(row);
   }
 
@@ -8958,6 +8983,7 @@ class OverseerImpl implements AgentHooks {
       ...(result.secretPatternClass !== undefined ? { secretPatternClass: result.secretPatternClass } : {}),
     });
     this.storage.workspaceArtifacts.put(row);
+    this.#dispositionProjection.record(row);
     await this.ctx.storage.sync();
     return publishedArtifact(row);
   }
@@ -9112,7 +9138,7 @@ class OverseerImpl implements AgentHooks {
         throw new Error("Upload disposition is missing the upload's content.");
       }
     }
-    this.storage.uploadDispositions.put(buildUploadAttachedRecord({
+    const row = buildUploadAttachedRecord({
       ...(existing !== undefined ? { existing } : {}),
       uploadId: attachment.id, chatId,
       ...(attachment.name !== undefined ? { name: attachment.name } : {}),
@@ -9121,7 +9147,9 @@ class OverseerImpl implements AgentHooks {
       ...(oid !== undefined ? { oid } : {}),
       digest, size: attachment.size, uploader,
       ...(secretPatternClass !== undefined ? { secretPatternClass } : {}),
-    }));
+    });
+    this.storage.uploadDispositions.put(row);
+    this.#dispositionProjection.record(row);
   }
 
   // Look up the attachments that the client wants to send.
@@ -17777,6 +17805,7 @@ class OverseerClientInterface extends RpcTarget implements Overseer {
     // is canonical in each message's ChatAttachmentRef, so no separate attachment index is needed.
     // The upload disclosure rows are kept, marked deleted: a file cannot leave the system without
     // a row saying so.
+    const deletedLedgerRows: ChatUploadDisposition[] = [];
     this.impl.ctx.storage.transactionSync(() => {
       for (let msg of this.impl.storage.chats.list({prefix: chatKeyPrefix(chatId)})) {
         if (msg.type === "message") {
@@ -17791,11 +17820,14 @@ class OverseerClientInterface extends RpcTarget implements Overseer {
       }
       for (let record of Array.from(this.impl.storage.uploadDispositions.list())) {
         if (record.chatId === chatId) {
-          this.impl.storage.uploadDispositions.put(
-            buildUploadDeletedRecord(record, discarding));
+          const row = buildUploadDeletedRecord(record, discarding);
+          this.impl.storage.uploadDispositions.put(row);
+          deletedLedgerRows.push(row);
         }
       }
     });
+    // Project the deletions after the transaction commits, never a row it rolled back.
+    for (const row of deletedLedgerRows) this.impl.recordDispositionProjection(row);
 
     // Clean up agentCallbackArgs for this chat, and any calls to its agent not yet delivered.
     for (let entry of this.impl.storage.agentCallbackArgs.list(

@@ -3,19 +3,20 @@ import type { RpcStub } from "capnweb";
 import { Popover, useKumoToastManager } from "@cloudflare/kumo";
 import { Archive } from "@phosphor-icons/react";
 import type {
-  ChatUploadDisposition,
   Overseer,
   UploadDispositionCounts,
+  WorkspaceArtifact,
 } from "@gadgets/workshop-shared/api";
 
 /**
- * The upload disclosure's bin: a visible count of the workspace's uploads that opens a non-modal
- * list of the rows — file, classification, disposition and location — and turns a secrets match
- * into a flagged notice naming where the file is, never deleting it and never offering delete
- * (spec §4, §5). `flagged` is identified, still readable, owner notified; `quarantined` is the
- * separate state (moved, read restricted) the enum carries for later. The count is live through
- * the workspace metadata's `uploads` counts; the rows are fetched from
- * `Overseer.listUploadDispositions()`.
+ * The upload disclosure's bin, now the one bin for the unified workspace artifact ledger: a
+ * visible count of the workspace's uploads AND published agent artifacts that opens a non-modal
+ * list of the rows — file, kind, classification, disposition and location — and turns a secrets
+ * match into a flagged notice naming where the file is, never deleting it and never offering
+ * delete (spec §4, §5). `flagged` is identified, still readable, owner notified; `quarantined` is
+ * the separate state (moved, read restricted) the enum carries for later. The count is live
+ * through the workspace metadata's `artifacts` counts (the unified ledger's counts, uploads
+ * included); the rows are fetched from `Overseer.listWorkspaceArtifacts()`.
  */
 export type UploadBinProps = {
   overseer: RpcStub<Overseer>;
@@ -26,7 +27,7 @@ const EMPTY_COUNTS: UploadDispositionCounts = {
   pending: 0, kept: 0, flagged: 0, quarantined: 0, deleted: 0, total: 0,
 };
 
-const fileLabel = (row: ChatUploadDisposition) => row.name ?? row.path;
+const fileLabel = (row: WorkspaceArtifact) => row.name ?? row.path;
 
 /**
  * "3 files kept, 1 flagged, 0 deleted", with ", N quarantined" when any are quarantined and
@@ -39,7 +40,7 @@ export const uploadDispositionSummary = (counts: UploadDispositionCounts): strin
   return counts.pending > 0 ? `${line}, ${counts.pending} pending` : line;
 };
 
-const countRows = (rows: ChatUploadDisposition[]): UploadDispositionCounts => {
+const countRows = (rows: WorkspaceArtifact[]): UploadDispositionCounts => {
   const counts: UploadDispositionCounts = { ...EMPTY_COUNTS };
   for (const row of rows) {
     counts.total++;
@@ -56,7 +57,7 @@ const countsKeyOf = (counts: UploadDispositionCounts | undefined): string => {
 
 export const UploadBin = ({ overseer, counts }: UploadBinProps) => {
   const [open, setOpen] = useState(false);
-  const [rows, setRows] = useState<ChatUploadDisposition[] | null>(null);
+  const [rows, setRows] = useState<WorkspaceArtifact[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const toasts = useKumoToastManager();
   const toastsRef = useRef(toasts);
@@ -67,7 +68,7 @@ export const UploadBin = ({ overseer, counts }: UploadBinProps) => {
 
   const load = useCallback(async () => {
     try {
-      const list = await overseer.listUploadDispositions();
+      const list = await overseer.listWorkspaceArtifacts();
       setRows(list);
       setError(null);
       for (const row of list) {
@@ -101,10 +102,10 @@ export const UploadBin = ({ overseer, counts }: UploadBinProps) => {
           <button
             type="button"
             aria-label={
-              `Uploads: ${effective.total}, ${effective.flagged} flagged, ` +
+              `Uploads and artifacts: ${effective.total}, ${effective.flagged} flagged, ` +
               `${effective.quarantined} quarantined`
             }
-            title="Uploads and what became of them"
+            title="Uploads, artifacts and what became of them"
             className="relative inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-kumo-subtle transition-colors duration-150 hover:bg-kumo-tint hover:text-kumo-default focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kumo-contrast active:scale-[0.96]"
           >
             <Archive size={16} aria-hidden="true" />
@@ -124,12 +125,12 @@ export const UploadBin = ({ overseer, counts }: UploadBinProps) => {
         positionMethod="fixed"
         className="!z-[1100] !w-[min(420px,calc(100vw-24px))]"
       >
-        <Popover.Title>Uploads</Popover.Title>
+        <Popover.Title>Uploads and artifacts</Popover.Title>
         <Popover.Description>{summary}</Popover.Description>
         {error !== null && <p role="alert" className="mt-2 text-kumo-danger">{error}</p>}
         {rows === null && error === null && <p className="mt-2">Loading…</p>}
         {rows !== null && rows.length === 0 && (
-          <p className="mt-2">No uploads yet.</p>
+          <p className="mt-2">No uploads or artifacts yet.</p>
         )}
         {rows !== null && rows.length > 0 && (
           <ul className="mt-2 flex max-h-[min(60vh,480px)] flex-col gap-2 overflow-auto">
@@ -140,6 +141,14 @@ export const UploadBin = ({ overseer, counts }: UploadBinProps) => {
               >
                 <div className="font-medium break-all text-kumo-default">{fileLabel(row)}</div>
                 <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-kumo-subtle">
+                  <dt>Kind</dt>
+                  <dd className="break-words">{row.kind}</dd>
+                  {row.kind === "artifact" && (
+                    <>
+                      <dt>Producer</dt>
+                      <dd className="break-all">{row.producer.name ?? row.producer.id}</dd>
+                    </>
+                  )}
                   <dt>Classification</dt>
                   <dd className="break-words">{row.classification}</dd>
                   <dt>Disposition</dt>

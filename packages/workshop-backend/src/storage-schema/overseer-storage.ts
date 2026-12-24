@@ -1565,6 +1565,9 @@ export function makeOverseerStorage(storage: DurableObjectStorage) {
       //       is now the separate state for a moved, read-restricted file; those old rows become
       //       `flagged` (identified, still readable, owner notified) in both `uploadDispositions`
       //       and `workspaceArtifacts` (see migrateQuarantinedToFlagged()).
+      //  16 = the D1 projection: the existing ledger rows are backfilled once into the Workshop
+      //       Worker's `DISPOSITION_DB` database (the system of record stays this DO's storage;
+      //       see migrateDispositionLedgerBackfill() and disposition-projection.ts).
       version: 0,
 
       // The workspace title. (Each chat, gatekeeper, and gadget has its own title, elsewhere.)

@@ -10,6 +10,7 @@ import type {
   ChatUploadDisposition,
   Overseer,
   UploadDispositionCounts,
+  WorkspaceArtifact,
 } from "@gadgets/workshop-shared/api";
 
 const mocks = vi.hoisted(() => ({ addToast: vi.fn<(toast: unknown) => void>() }));
@@ -43,9 +44,11 @@ const baseRow = {
   disposedAt: "2026-12-24T00:00:01.000Z",
   disposedBy: OWNER,
   location: "d1:record" as const,
+  kind: "upload" as const,
+  producer: { kind: "user" as const, id: "owner@example.com", name: "Owner" },
 };
 
-const keptRow: ChatUploadDisposition = {
+const keptRow: WorkspaceArtifact = {
   ...baseRow,
   id: "upload:11111111-1111-4111-8111-111111111111",
   chatId: 1,
@@ -53,9 +56,25 @@ const keptRow: ChatUploadDisposition = {
   path: "notes.txt",
   classification: "document",
   disposition: "kept",
+  publishedAt: "2026-12-24T00:00:00.000Z",
 };
 
-const flaggedRow: ChatUploadDisposition = {
+const artifactRow: WorkspaceArtifact = {
+  ...baseRow,
+  kind: "artifact",
+  id: "artifact:22222222-2222-4222-8222-222222222222",
+  chatId: 1,
+  name: "report.md",
+  path: "report.md",
+  digest: "d".repeat(40),
+  mimeType: "text/markdown",
+  classification: "document",
+  disposition: "kept",
+  producer: { kind: "agent", id: "model-x", name: "Model X" },
+  publishedAt: "2026-12-25T00:00:00.000Z",
+};
+
+const flaggedRow: WorkspaceArtifact = {
   ...baseRow,
   id: "upload:22222222-2222-4222-8222-222222222222",
   chatId: 1,
@@ -69,7 +88,7 @@ const flaggedRow: ChatUploadDisposition = {
     "and still readable, not deleted.",
 };
 
-const quarantinedRow: ChatUploadDisposition = {
+const quarantinedRow: WorkspaceArtifact = {
   ...baseRow,
   id: "upload:44444444-4444-4444-8444-444444444444",
   chatId: 1,
@@ -82,7 +101,7 @@ const quarantinedRow: ChatUploadDisposition = {
   reason: "Moved and read restricted.",
 };
 
-const countsOf = (rows: ChatUploadDisposition[]): UploadDispositionCounts => {
+const countsOf = (rows: WorkspaceArtifact[]): UploadDispositionCounts => {
   const counts: UploadDispositionCounts = {
     pending: 0, kept: 0, flagged: 0, quarantined: 0, deleted: 0, total: 0,
   };
@@ -104,9 +123,9 @@ afterEach(async () => {
   mocks.addToast.mockReset();
 });
 
-const render = async (rows: ChatUploadDisposition[], counts = countsOf(rows)) => {
-  const listUploadDispositions = vi.fn<Overseer["listUploadDispositions"]>(async () => rows);
-  const overseer = { listUploadDispositions } as unknown as RpcStub<Overseer>;
+const render = async (rows: WorkspaceArtifact[], counts = countsOf(rows)) => {
+  const listWorkspaceArtifacts = vi.fn<Overseer["listWorkspaceArtifacts"]>(async () => rows);
+  const overseer = { listWorkspaceArtifacts } as unknown as RpcStub<Overseer>;
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   await act(async () => {
@@ -114,26 +133,32 @@ const render = async (rows: ChatUploadDisposition[], counts = countsOf(rows)) =>
   });
   // Let the list's promise settle.
   await act(async () => Promise.resolve());
-  return { listUploadDispositions, overseer, host, container: host };
+  return { listWorkspaceArtifacts, overseer, host, container: host };
 };
 
 const buttonText = (container: HTMLElement) =>
   [...container.querySelectorAll("button")].map((button) => button.getAttribute("aria-label") ?? button.textContent ?? "");
 
 describe("UploadBin", () => {
-  it("shows a live count and lists file, classification, disposition and location on click", async () => {
-    const { container, listUploadDispositions } = await render([keptRow, flaggedRow, quarantinedRow]);
-    expect(listUploadDispositions).toHaveBeenCalled();
-    // Flagged and quarantined are different states and both are counted.
-    expect(buttonText(container)).toEqual(["Uploads: 3, 1 flagged, 1 quarantined"]);
-    expect(container.textContent).toContain("3");
+  it("shows a live count and lists uploads and agent artifacts with their fields on click", async () => {
+    const { container, listWorkspaceArtifacts } =
+      await render([keptRow, artifactRow, flaggedRow, quarantinedRow]);
+    expect(listWorkspaceArtifacts).toHaveBeenCalled();
+    // The unified ledger: both uploads and agent artifacts, flagged and quarantined both shown.
+    expect(buttonText(container))
+      .toEqual(["Uploads and artifacts: 4, 1 flagged, 1 quarantined"]);
+    expect(container.textContent).toContain("4");
 
     // The summary line and the one-click list's rows.
-    expect(container.textContent).toContain("1 files kept, 1 flagged, 1 quarantined, 0 deleted");
+    expect(container.textContent).toContain("2 files kept, 1 flagged, 1 quarantined, 0 deleted");
     expect(container.textContent).toContain("notes.txt");
     expect(container.textContent).toContain("document");
     expect(container.textContent).toContain("kept");
     expect(container.textContent).toContain("d1:record");
+    // An agent artifact is in the same bin, with its kind and producer.
+    expect(container.textContent).toContain("report.md");
+    expect(container.textContent).toContain("artifact");
+    expect(container.textContent).toContain("Model X");
     expect(container.textContent).toContain(".env.local");
     expect(container.textContent).toContain("credential-match");
     expect(container.textContent).toContain("flagged");
@@ -149,7 +174,8 @@ describe("UploadBin", () => {
     // Only the bin's own trigger is a button: there is no delete control in the option set.
     const buttons = [...container.querySelectorAll("button")];
     expect(buttons).toHaveLength(1);
-    expect(buttons[0].getAttribute("aria-label")).toBe("Uploads: 1, 1 flagged, 0 quarantined");
+    expect(buttons[0].getAttribute("aria-label")).toBe(
+      "Uploads and artifacts: 1, 1 flagged, 0 quarantined");
     expect(container.textContent).not.toMatch(/delete immediately/i);
     // The flag notice names the location and the pattern class, and says it was not deleted.
     expect(container.textContent).toContain("kept at d1:record");
@@ -168,14 +194,16 @@ describe("UploadBin", () => {
 
   it("omits the quarantined count from the summary when none are quarantined", async () => {
     const { container } = await render([keptRow, flaggedRow]);
-    expect(buttonText(container)).toEqual(["Uploads: 2, 1 flagged, 0 quarantined"]);
+    expect(buttonText(container))
+      .toEqual(["Uploads and artifacts: 2, 1 flagged, 0 quarantined"]);
     expect(container.textContent).toContain("1 files kept, 1 flagged, 0 deleted");
     expect(container.textContent).not.toContain("0 quarantined");
   });
 
-  it("updates its count and list when the workspace's upload counts change", async () => {
+  it("updates its count and list when the workspace's artifact counts change", async () => {
     const { container, overseer } = await render([keptRow]);
-    expect(buttonText(container)).toEqual(["Uploads: 1, 0 flagged, 0 quarantined"]);
+    expect(buttonText(container))
+      .toEqual(["Uploads and artifacts: 1, 0 flagged, 0 quarantined"]);
 
     const deletedRow: ChatUploadDisposition = {
       ...flaggedRow,
@@ -187,7 +215,7 @@ describe("UploadBin", () => {
       secretMatch: undefined,
       reason: "Chat deleted.",
     };
-    (overseer.listUploadDispositions as ReturnType<typeof vi.fn>).mockResolvedValue([
+    (overseer.listWorkspaceArtifacts as ReturnType<typeof vi.fn>).mockResolvedValue([
       keptRow, deletedRow,
     ]);
     await act(async () => {
@@ -199,7 +227,8 @@ describe("UploadBin", () => {
       );
     });
     await act(async () => Promise.resolve());
-    expect(buttonText(container)).toEqual(["Uploads: 2, 0 flagged, 0 quarantined"]);
+    expect(buttonText(container))
+      .toEqual(["Uploads and artifacts: 2, 0 flagged, 0 quarantined"]);
     expect(container.textContent).toContain("1 files kept, 0 flagged, 1 deleted");
     expect(container.textContent).toContain("old.txt");
   });

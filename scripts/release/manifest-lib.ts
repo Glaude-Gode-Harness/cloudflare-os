@@ -9,6 +9,7 @@
 //   $ACCOUNT_ID              the user's account tag
 //   $KV_<BINDING>_ID         a KV namespace provisioned at deploy time
 //   $R2_<BINDING>_NAME       an R2 bucket provisioned at deploy time
+//   $D1_<BINDING>_NAME       a D1 database provisioned at deploy time
 //   $WORKER_NAME(<pkg>)      the instance's chosen name for another worker in this release
 //   $SECRET(<name>)          a user-supplied secret, passed through as secret_text
 //   $PUBLIC_BASE_URL         the instance's public origin (the router's URL)
@@ -124,6 +125,8 @@ export interface WranglerConfig {
   limits?: LimitsConfig;
   /** KV namespace bindings; ids become `$KV_<BINDING>_ID` placeholders. */
   kv_namespaces?: KvNamespaceDecl[];
+  /** D1 database bindings; names become `$D1_<BINDING>_NAME` placeholders. */
+  d1_databases?: BindingDecl[];
   /** R2 bucket bindings; names become `$R2_<BINDING>_NAME` placeholders. */
   r2_buckets?: BindingDecl[];
   /** Worker Loader bindings (the Gadget sandbox). */
@@ -276,8 +279,8 @@ export interface WorkerBuild {
 // on a deployable worker needs an explicit decision about how customer instances get it.
 const HANDLED_CONFIG_KEYS = new Set([
   "$schema", "name", "main", "build", "compatibility_date", "compatibility_flags", "rules",
-  "migrations", "observability", "kv_namespaces", "r2_buckets", "worker_loaders", "services",
-  "assets", "vars",
+  "migrations", "observability", "kv_namespaces", "d1_databases", "r2_buckets", "worker_loaders",
+  "services", "assets", "vars",
   // How wrangler bundles. The release build has bundled by the time it reads this, so a release's
   // modules are minified. It carries no source map: `upload_source_maps` reaches only what
   // wrangler itself deploys.
@@ -476,6 +479,13 @@ export function buildWorkerEntry(
       type: "kv_namespace",
       name: kv.binding,
       namespace_id: `$KV_${kv.binding}_ID`,
+    });
+  }
+  for (const d1 of config.d1_databases ?? []) {
+    bindings.push({
+      type: "d1_database",
+      name: d1.binding,
+      database_name: `$D1_${d1.binding}_NAME`,
     });
   }
   for (const r2 of config.r2_buckets ?? []) {

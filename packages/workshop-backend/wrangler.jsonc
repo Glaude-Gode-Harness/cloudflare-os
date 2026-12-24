@@ -36,6 +36,13 @@
       "preview_id": "gadgets-avatars"
     }
   ],
+  "d1_databases": [
+    {
+      "binding": "DISPOSITION_DB",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_name": "gadgets-disposition-ledger"
+    }
+  ],
   "r2_buckets": [
     {
       "binding": "BLUEPRINT_CONTENT",

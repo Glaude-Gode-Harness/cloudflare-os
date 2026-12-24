@@ -1,6 +1,26 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import type { Plugin } from "vite";
 import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import capnwebValidate from "capnweb-validate/vite";
 import { defineConfig } from "vitest/config";
+
+// The test setup applies migrations/0001_disposition_ledger.sql to DISPOSITION_DB; mirror the
+// Text-module handling of the unit config so the import yields the SQL text, not an asset URL.
+const sqlText: Plugin = {
+  name: "sql-text",
+  enforce: "pre",
+  resolveId(source, importer) {
+    if (source.endsWith(".sql") && importer !== undefined) {
+      return path.resolve(path.dirname(importer), source);
+    }
+  },
+  load(id) {
+    if (id.endsWith(".sql")) {
+      return `export default ${JSON.stringify(readFileSync(id, "utf-8"))};`;
+    }
+  },
+};
 
 const EXPECTED_OPEN_ERROR_CODES = new Set([
   "WORKSPACE_NOT_FOUND",
@@ -12,6 +32,7 @@ export default defineConfig({
     target: "es2022",
   },
   plugins: [
+    sqlText,
     capnwebValidate(),
     cloudflareTest({
       main: "./src/server.ts",
@@ -23,8 +44,10 @@ export default defineConfig({
   ],
   test: {
     include: ["__integration__/*.test.ts"],
-    // Asserts the pool actually started, rather than trusting a green run to mean workerd.
-    setupFiles: ["@gadgets/scripts/assert-workerd"],
+    // Asserts the pool actually started, rather than trusting a green run to mean workerd; then
+    // applies the D1 projection's schema (migrations/0001_disposition_ledger.sql) as the deployed
+    // Worker's D1 would already have it.
+    setupFiles: ["@gadgets/scripts/assert-workerd", "./__tests__/setup-disposition-db.ts"],
     // Whichever test runs first pays for workerd booting and instantiating the whole backend
     // bundle -- ~6s on a dev machine and roughly 3x that on a CI runner, while every subsequent
     // test in the file finishes in tens of milliseconds. The timeout has to clear that cold

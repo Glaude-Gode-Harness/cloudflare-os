@@ -41,6 +41,15 @@ export default defineGadgetsWorker({
     // are reached via ctx.exports and need no explicit durable_objects binding.
     BLUEPRINTS: bindings.kv(),
     AVATARS: bindings.kv(),
+    // The read-only projection of the disposition ledger for audit/NOC/trajectory consumers (see
+    // src/disposition-projection.ts and migrations/README.md). The Overseer DO is the system of
+    // record; D1 holds the joinable projection, backfilled once by migration 15 -> 16. The id is
+    // only the local-dev/test identifier: the release manifest provisions the instance's database
+    // by name (`$D1_DISPOSITION_DB_NAME`), and previews strip committed resource ids.
+    DISPOSITION_DB: bindings.d1({
+      id: "00000000-0000-0000-0000-000000000000",
+      name: "gadgets-disposition-ledger",
+    }),
     BLUEPRINT_CONTENT: bindings.r2({ name: "gadgets-blueprint-content" }),
     // The images of feedback reports (feedback-reports.ts), and nothing else.
     FEEDBACK_IMAGES: bindings.r2({ name: "gadgets-feedback-images" }),
