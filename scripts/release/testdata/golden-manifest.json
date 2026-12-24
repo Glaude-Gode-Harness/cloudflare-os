@@ -1506,7 +1506,7 @@
           "type": "kv_namespace"
         },
         {
-          "database_name": "$D1_DISPOSITION_DB_NAME",
+          "database_name": "$D1_DISPOSITION_DB_ID",
           "name": "DISPOSITION_DB",
           "type": "d1_database"
         },

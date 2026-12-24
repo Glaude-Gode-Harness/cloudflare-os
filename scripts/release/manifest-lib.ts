@@ -9,7 +9,7 @@
 //   $ACCOUNT_ID              the user's account tag
 //   $KV_<BINDING>_ID         a KV namespace provisioned at deploy time
 //   $R2_<BINDING>_NAME       an R2 bucket provisioned at deploy time
-//   $D1_<BINDING>_NAME       a D1 database provisioned at deploy time
+//   $D1_<BINDING>_ID       a D1 database provisioned at deploy time
 //   $WORKER_NAME(<pkg>)      the instance's chosen name for another worker in this release
 //   $SECRET(<name>)          a user-supplied secret, passed through as secret_text
 //   $PUBLIC_BASE_URL         the instance's public origin (the router's URL)
@@ -47,7 +47,7 @@ const DEV_PLACEHOLDER_DATABASE_ID = "00000000-0000-0000-0000-000000000000";
 /**
  * Refuse a deployable config that would ship a D1 binding with the local-dev zero UUID or an
  * unsubstituted `$` placeholder (e.g. `$D1_DISPOSITION_DB_ID` in database_id/name). The release
- * manifest replaces the database name with its own `$D1_<BINDING>_NAME` placeholder; the
+ * manifest replaces the database name with its own `$D1_<BINDING>_ID` placeholder; the
  * deploy-side renderer substitutes that, and errors on an unknown type or placeholder.
  */
 export function assertDeployableConfig(pkgName: string, config: WranglerConfig): void {
@@ -58,7 +58,7 @@ export function assertDeployableConfig(pkgName: string, config: WranglerConfig):
           `${pkgName}/wrangler.jsonc d1 binding ${d1.binding} carries the local-dev zero-UUID ` +
           `database_id (${DEV_PLACEHOLDER_DATABASE_ID}); D1 would fail at query time. Set a real ` +
           `database_id for wrangler dev or let the release manifest provision the database by ` +
-          `name (database_name is replaced with $D1_${d1.binding}_NAME).`);
+          `name (database_name is replaced with $D1_${d1.binding}_ID).`);
     }
     for (const [field, value] of [
       ["database_id", d1.database_id], ["database_name", d1.database_name],
@@ -67,7 +67,7 @@ export function assertDeployableConfig(pkgName: string, config: WranglerConfig):
         throw new Error(
             `${pkgName}/wrangler.jsonc d1 binding ${d1.binding} has an unsubstituted ` +
             `placeholder in ${field} (${value}); the release manifest creates the ` +
-            `$D1_${d1.binding}_NAME placeholder itself, and the deploy-side renderer substitutes it.`);
+            `$D1_${d1.binding}_ID placeholder itself, and the deploy-side renderer substitutes it.`);
       }
     }
   }
@@ -168,7 +168,7 @@ export interface WranglerConfig {
   limits?: LimitsConfig;
   /** KV namespace bindings; ids become `$KV_<BINDING>_ID` placeholders. */
   kv_namespaces?: KvNamespaceDecl[];
-  /** D1 database bindings; names become `$D1_<BINDING>_NAME` placeholders. */
+  /** D1 database bindings; names become `$D1_<BINDING>_ID` placeholders. */
   d1_databases?: D1DatabaseDecl[];
   /** R2 bucket bindings; names become `$R2_<BINDING>_NAME` placeholders. */
   r2_buckets?: BindingDecl[];
@@ -530,7 +530,7 @@ export function buildWorkerEntry(
     bindings.push({
       type: "d1_database",
       name: d1.binding,
-      database_name: `$D1_${d1.binding}_NAME`,
+      database_name: `$D1_${d1.binding}_ID`,
     });
   }
   for (const r2 of config.r2_buckets ?? []) {
