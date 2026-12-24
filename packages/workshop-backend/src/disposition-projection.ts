@@ -225,7 +225,6 @@ export async function applyDispositionProjectionEntry(
     entry.toDisposition,
     entry.at,
     jsonOrNull(entry.by),
-    entry.by?.type ?? null,
     entry.by?.id ?? null,
     entry.by?.name ?? null,
     entry.reason ?? null,
