@@ -70,6 +70,7 @@ import { extractDescription } from "../src/description-extractors";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { COLLECTION_ROLE_LABELS } from "./skills/collectionRole";
+import { gitBasicPassword } from "./skills/gitToken";
 import { ShareCollectionDialog } from "./skills/ShareCollectionDialog";
 import { SkillsNavigatorPage } from "./skills/SkillsNavigatorPage";
 import { fileToBase64, readUploadFile } from "./uploadFiles";
@@ -1088,7 +1089,8 @@ function GitTokenManagementModal({
               <div>
                 <div className="font-medium text-kumo-default">Token created</div>
                 <p className="mt-0.5">
-                  Use these credentials to push content to your collection. The password is only shown once.
+                  Use these credentials to push content to your collection. The password is only shown once,
+                  and is the HTTP Basic auth password for the mirror.
                 </p>
               </div>
               <div className="space-y-2">
@@ -1115,13 +1117,13 @@ function GitTokenManagementModal({
                     <input
                       readOnly
                       type="password"
-                      value={newGitToken.plaintext}
+                      value={gitBasicPassword(newGitToken.plaintext)}
                       className="min-w-0 flex-1 rounded border border-kumo-line bg-kumo-base px-2 py-1 font-mono text-[11px] text-kumo-default"
                     />
                     <WorkshopButton
                       tone="secondary"
                       className="h-8!"
-                      onClick={() => copyToClipboard(newGitToken.plaintext, "Password copied", "Failed to copy password")}
+                      onClick={() => copyToClipboard(gitBasicPassword(newGitToken.plaintext), "Password copied", "Failed to copy password")}
                     >
                       Copy
                     </WorkshopButton>
