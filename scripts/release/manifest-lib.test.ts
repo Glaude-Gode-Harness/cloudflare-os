@@ -89,7 +89,7 @@ test("the release step refuses a dev-only D1 id or an unsubstituted $ placeholde
   assert.throws(
       () => buildWorkerEntry(withD1({
         binding: "DISPOSITION_DB",
-        database_id: "$D1_DISPOSITION_DB_NAME",
+        database_id: "$D1_DISPOSITION_DB_ID",
         database_name: "gadgets-disposition-ledger",
       })),
       /unsubstituted placeholder/);
@@ -97,7 +97,7 @@ test("the release step refuses a dev-only D1 id or an unsubstituted $ placeholde
       () => buildWorkerEntry(withD1({
         binding: "DISPOSITION_DB",
         database_id: "11111111-1111-4111-8111-111111111111",
-        database_name: "$D1_DISPOSITION_DB_NAME",
+        database_name: "$D1_DISPOSITION_DB_ID",
       })),
       /unsubstituted placeholder/);
   // The real config passes the assertion.
@@ -139,7 +139,7 @@ test("worker entries carry the deploy contract", () => {
       { type: "kv_namespace", name: "BLUEPRINTS", namespace_id: "$KV_BLUEPRINTS_ID" });
   assert.deepEqual(
       backend.bindings.find((b) => b.name === "DISPOSITION_DB"),
-      { type: "d1_database", name: "DISPOSITION_DB", database_name: "$D1_DISPOSITION_DB_NAME" });
+      { type: "d1_database", name: "DISPOSITION_DB", database_name: "$D1_DISPOSITION_DB_ID" });
   assert.deepEqual(
       backend.bindings.find((b) => b.name === "BLUEPRINT_CONTENT"),
       { type: "r2_bucket", name: "BLUEPRINT_CONTENT", bucket_name: "$R2_BLUEPRINT_CONTENT_NAME" });

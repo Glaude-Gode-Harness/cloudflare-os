@@ -63,7 +63,7 @@ understands comments, quoted text and trigger bodies (`__tests__/sql-split.ts`).
   an unsubstituted `$` placeholder (`assertDeployableConfig` in `scripts/release/manifest-lib.ts`,
   called by `scripts/release/build-release.ts`). D1 would otherwise fail only at query time.
 - The deploy-side manifest renderer (outside cloudflare-os) must recognize the manifest's
-  `{ type: "d1_database", name: "DISPOSITION_DB", database_name: "$D1_DISPOSITION_DB_NAME" }`
+  `{ type: "d1_database", name: "DISPOSITION_DB", database_name: "$D1_DISPOSITION_DB_ID" }`
   binding and the `$D1_<BINDING>_NAME` placeholder, and must ERROR on an unknown binding type or
   placeholder — never skip one. A skipped binding is absent at runtime and the projection fails
   from day one.

@@ -23,7 +23,7 @@ import { parse } from "jsonc-parser";
 import type { AssetManifestEntry, CollectedAssets, CollectedModule } from "./hash-lib.ts";
 
 /** Manifest version the deploy-side renderer must agree with (see header comment). */
-export const MANIFEST_VERSION = 1;
+export const MANIFEST_VERSION = 2;
 
 /** A `{ binding: "NAME" }`-shaped wrangler binding declaration. */
 export interface BindingDecl {
@@ -46,7 +46,7 @@ const DEV_PLACEHOLDER_DATABASE_ID = "00000000-0000-0000-0000-000000000000";
 
 /**
  * Refuse a deployable config that would ship a D1 binding with the local-dev zero UUID or an
- * unsubstituted `$` placeholder (e.g. `$D1_DISPOSITION_DB_NAME` in database_id/name). The release
+ * unsubstituted `$` placeholder (e.g. `$D1_DISPOSITION_DB_ID` in database_id/name). The release
  * manifest replaces the database name with its own `$D1_<BINDING>_NAME` placeholder; the
  * deploy-side renderer substitutes that, and errors on an unknown type or placeholder.
  */
