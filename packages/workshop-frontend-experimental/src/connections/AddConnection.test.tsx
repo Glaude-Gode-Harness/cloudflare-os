@@ -19,9 +19,13 @@ const addDialog = { props: undefined as AddConnectionDialogProps | undefined }
 const connect = { props: undefined as ConnectResourceProps | undefined }
 
 const provisionAmbientAccount = vi.fn<(vendorId: string) => Promise<void>>(async () => {})
-const getMetadata = vi.fn<() => Promise<{ id: string }>>(async () => ({ id: 'ws-1' }))
+// What the reopened workspace answers: `listSlashCommands()` waits for the ambient-capsule reconcile
+// `open()` started (see `packages/workshop-backend/__tests__/ambient-reconcile.test.ts`). A test
+// holds it open to observe that `onAdd` does not settle, and does not claim the tool, until then.
+let listCommands: () => Promise<unknown[]> = async () => []
+const listSlashCommands = vi.fn<() => Promise<unknown[]>>(() => listCommands())
 const dispose = vi.fn<() => void>()
-const openWorkspace = vi.fn<(id: string) => { getMetadata: typeof getMetadata; [Symbol.dispose]: typeof dispose }>((_id) => ({ getMetadata, [Symbol.dispose]: dispose }))
+const openWorkspace = vi.fn<(id: string) => { listSlashCommands: typeof listSlashCommands; [Symbol.dispose]: typeof dispose }>((_id) => ({ listSlashCommands, [Symbol.dispose]: dispose }))
 const api = { provisionAmbientAccount, openWorkspace }
 
 const vendor = (displayName: string, extra: Partial<VendorDescription> = {}): VendorDescription => ({ displayName, url: `https://${displayName.toLowerCase()}.example`, ...extra })
@@ -116,12 +120,13 @@ afterEach(async () => {
   onAdded.mockClear()
   provisionAmbientAccount.mockClear()
   openWorkspace.mockClear()
-  getMetadata.mockClear()
+  listSlashCommands.mockClear()
+  listCommands = async () => []
   dispose.mockClear()
 })
 
 describe('AddConnection from the chat + menu', () => {
-  it('turns on the Context Library tool for the user and reconciles the workspace, adding nothing to the draft', async () => {
+  it('turns on the Context Library tool, waits for the ambient reconcile before settling, and adds nothing to the draft', async () => {
     const context = services.find(({ key }) => key === 'context')!
     await render(context)
 
@@ -132,16 +137,39 @@ describe('AddConnection from the chat + menu', () => {
       description: 'Skills for agents.',
     })
 
+    // The reconcile that `open()` starts is still running when the reopened workspace answers.
+    let finishReconcile!: () => void
+    listCommands = () => new Promise<unknown[]>((resolve) => { finishReconcile = () => resolve([]) })
     let result: boolean | void = undefined
+    let settled = false
+    let pending!: Promise<boolean | void>
     await act(async () => {
-      result = await toolDialog.props!.onAdd()
+      pending = toolDialog.props!.onAdd().then((outcome) => {
+        result = outcome
+        settled = true
+        return outcome
+      })
+      // Let `provisionAmbientAccount` resolve and the workspace open and be asked for its commands.
+      await new Promise((resolve) => setTimeout(resolve, 0))
     })
 
-    expect(result).toBe(true)
+    // Not settled yet: the readiness call (`listSlashCommands`) is still waiting on the reconcile, so
+    // the dialog cannot claim the tool is ready for the next turn.
+    expect(settled).toBe(false)
     expect(provisionAmbientAccount).toHaveBeenCalledExactlyOnceWith('context')
-    // The ambient capsule is reconciled when the workspace opens, so the next turn sees the tool.
     expect(openWorkspace).toHaveBeenCalledExactlyOnceWith('ws-1')
-    expect(getMetadata).toHaveBeenCalledOnce()
+    expect(listSlashCommands).toHaveBeenCalledOnce()
+    expect(dispose).not.toHaveBeenCalled()
+    // The tool is added to the user's account first, then its workspace is reconciled.
+    expect(provisionAmbientAccount.mock.invocationCallOrder[0]!).toBeLessThan(openWorkspace.mock.invocationCallOrder[0]!)
+    expect(openWorkspace.mock.invocationCallOrder[0]!).toBeLessThan(listSlashCommands.mock.invocationCallOrder[0]!)
+
+    await act(async () => {
+      finishReconcile()
+      await pending
+    })
+    expect(result).toBe(true)
+    expect(settled).toBe(true)
     expect(dispose).toHaveBeenCalledOnce()
     // A tool is not a connection capsule of this chat's message.
     expect(onAdded).not.toHaveBeenCalled()

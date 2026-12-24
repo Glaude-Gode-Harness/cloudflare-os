@@ -137,12 +137,14 @@ export const NewChatPane = ({ header, sendingHeader = header, greeting, format, 
   // The message being sent, as it was written and with the skill or format it started with, shown
   // until the conversation opens; or why it could not be sent.
   const [pending, setPending] = useState<{ text: string; files: File[]; command?: ComposerCommand; format?: StartFormat; focus?: DraftFocus }>()
-  // Unsent until it has gone, as the greeting's composer that held it is gone while it is sent:
-  // nothing such as a switch of design is to take the page and the draft it is put back in away.
-  useUnsentWork(pending !== undefined)
   const [problem, setProblem] = useState<string>()
   const [adminCarry, setAdminCarry] = useState<PendingAdminCarry>()
   const adminCarryAgreed = useRef(false)
+  // Unsent until it has gone, as the greeting's composer that held it is gone while it is sent:
+  // nothing such as a switch of design is to take the page and the draft it is put back in away.
+  // So too while the admin-consent dialog holds the message it is to send, with the files and
+  // connections only the draft has: leaving then would drop them with the page.
+  useUnsentWork(pending !== undefined || adminCarry !== undefined)
   const feedbackReports = useServerConfig()?.feedbackReports === true
   // How the chat it starts will keep its changes: Review, unless the user picks Auto first.
   const [mode, setMode] = useState<ChatMode>('review')

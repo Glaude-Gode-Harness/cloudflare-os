@@ -145,7 +145,11 @@ export const AddConnection = memo(function AddConnection({ workspaceId, open, on
             await api.provisionAmbientAccount(tool.key)
             const overseer = api.openWorkspace(workspaceId)
             try {
-              await overseer.getMetadata()
+              // `open()` starts the ambient-capsule reconcile; on a workspace opened before it
+              // does not wait for it, and `getMetadata()` does not either. `listSlashCommands()`
+              // awaits that reconcile (`slashCommandsReady`), so the capsule exists before the
+              // next turn's `prepareChatBindings` reads them.
+              await overseer.listSlashCommands()
             } finally {
               overseer[Symbol.dispose]()
             }
