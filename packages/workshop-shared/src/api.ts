@@ -4413,6 +4413,93 @@ export type ChatAttachmentUploadOptions = {
 };
 
 /**
+ * How a workspace artifact entered the ledger: a user's upload (`upload:`) or an artifact a
+ * producer published (`artifact:`). One row shape serves both directions.
+ */
+export type WorkspaceArtifactKind = "upload" | "artifact";
+
+/** Who produced a workspace artifact: a human user or an agent. */
+export type WorkspaceArtifactProducer = {
+  kind: "user" | "agent";
+  /** The user's id (for a user) or the agent's model id (for an agent). */
+  id: string;
+  name?: string;
+};
+
+/**
+ * Where a published artifact came from when it was produced from a source rather than bytes the
+ * producer wrote. `url` is always sanitized: never userinfo, query or fragment, never a token.
+ */
+export type WorkspaceArtifactSource = {
+  kind: "clone";
+  /** The sanitized source host, e.g. `github.com` or `<account>.artifacts.cloudflare.net`. */
+  host: string;
+  url: string;
+  ref?: string;
+};
+
+/**
+ * One row of the workspace's unified artifact ledger: a user upload or an agent artifact. The
+ * upload-disclosure row is the base; an artifact adds its `kind`, its `producer`, and (when it
+ * was produced from a source) `source`. Every row has exactly one disposition, and the invariant
+ * `kept + quarantined + deleted + pending == total artifacts` holds for the workspace.
+ *
+ * An artifact's `id` is the row key (`artifact:<artifact id>`); an upload's is `upload:<upload id>`.
+ * A chat message names either by its bare id in `workspace://artifact/<id>`.
+ */
+export type WorkspaceArtifact = ChatUploadDisposition & {
+  kind: WorkspaceArtifactKind;
+  producer: WorkspaceArtifactProducer;
+  source?: WorkspaceArtifactSource;
+  /** When the artifact was published; for an upload, the same instant as `uploadedAt`. */
+  publishedAt?: string;
+};
+
+/** What `Overseer.publishArtifact()` takes: bytes a producer writes into the workspace storage. */
+export type PublishArtifactInput = {
+  /** The artifact's workspace path (its display name when `name` is absent). */
+  path: string;
+  /** The original display filename, sanitized. */
+  name?: string;
+  /** The declared MIME type. */
+  mimeType?: string;
+  /** The bytes to publish. */
+  content: Uint8Array;
+  /** The chat the producer acts for, when there is one. */
+  chatId?: number;
+};
+
+/**
+ * What `Overseer.cloneArtifactFromUrl()` takes: a GitHub or Cloudflare Artifacts Git URL and a
+ * credential reference name. Never a token: the URL's userinfo is refused, and the token is
+ * resolved server-side from the referenced credential.
+ */
+export type CloneArtifactUrlInput = {
+  url: string;
+  /** An allowlisted credential reference name (e.g. "github-token"), never a secret value. */
+  credentialRef?: string;
+  /** The branch, tag or commit to clone; the source's default when omitted. */
+  ref?: string;
+  /** The chat the producer acts for, when there is one. */
+  chatId?: number;
+};
+
+/** What a producer receives after publishing: the ledger row and the reference to put in chat. */
+export type PublishedWorkspaceArtifact = {
+  artifact: WorkspaceArtifact;
+  reference: string;
+};
+
+/** What `Overseer.readArtifact()` returns: the ledger row and the bytes the workspace stores. */
+export type WorkspaceArtifactContent = {
+  artifact: WorkspaceArtifact;
+  content: Uint8Array;
+};
+
+/** The workspace artifact ledger's counts, the same four dispositions as uploads. */
+export type WorkspaceArtifactCounts = UploadDispositionCounts;
+
+/**
  * A file sent in a chat, as Overseer.getChatAttachment() and
  * AdminWorkspaceView.listChatAttachments() list it: the message's ChatAttachmentRef without its
  * bytes. Its `oid` is a hash of those bytes, so it tells whether two attachments are the same
@@ -5714,6 +5801,12 @@ export type WorkspaceMetadata = {
    * `kept + quarantined + deleted + pending == total` always holds. Not sent to "use" sessions.
    */
   uploads?: UploadDispositionCounts;
+
+  /**
+   * The unified artifact ledger's counts (uploads and agent artifacts together), with the same
+   * invariant. The artifact card and the bin read it live; not sent to "use" sessions.
+   */
+  artifacts?: WorkspaceArtifactCounts;
 
   /**
    * Set on a workspace shared with the user as "build" while their background view of its chats
@@ -7075,6 +7168,43 @@ export interface Overseer extends RpcTarget {
    * pattern class it matched, never the matched value. Not available in use-only sessions.
    */
   listUploadDispositions(): Promise<ChatUploadDisposition[]>;
+
+  /**
+   * Publish an artifact into the workspace storage: the producer's bytes become an immutable Git
+   * blob and an `artifact:<id>` ledger row with the producer recorded. The returned `reference`
+   * (`workspace://artifact/<id>`) is what a chat message names; a consumer resolves it through
+   * `resolveArtifact()`/`readArtifact()` without a URL or a clone. A secrets match is recorded as
+   * `credential-match` and quarantined, never deleted. Not available in use-only sessions.
+   */
+  publishArtifact(input: PublishArtifactInput): Promise<PublishedWorkspaceArtifact>;
+
+  /**
+   * The near-term clone-URL floor: recognize a GitHub or Cloudflare Artifacts Git URL, clone it
+   * server-side with a credential REFERENCE (never the URL's userinfo token; a URL carrying
+   * credentials is refused), store it as an artifact and return the artifact id + digest. The
+   * stored source URL is sanitized. Not available in use-only sessions.
+   */
+  cloneArtifactFromUrl(input: CloneArtifactUrlInput): Promise<PublishedWorkspaceArtifact>;
+
+  /**
+   * Resolve one artifact by its reference (`workspace://artifact/<id>`) or bare id, in the
+   * unified ledger (uploads and published artifacts). Returns the row (id, digest, producer,
+   * classification, disposition, location), or undefined when nothing matches. Not available in
+   * use-only sessions.
+   */
+  resolveArtifact(idOrReference: string): Promise<WorkspaceArtifact | undefined>;
+
+  /**
+   * Resolve an artifact and read the bytes the workspace stores under its digest. The consumer
+   * gets contents by id, never by fetching a URL. Not available in use-only sessions.
+   */
+  readArtifact(idOrReference: string): Promise<WorkspaceArtifactContent | undefined>;
+
+  /**
+   * The unified artifact ledger, newest first: every user upload and every published artifact.
+   * Not available in use-only sessions.
+   */
+  listWorkspaceArtifacts(): Promise<WorkspaceArtifact[]>;
 
   /**
    * Update the title of a chat. Usually not needed as a title is generated automatically from

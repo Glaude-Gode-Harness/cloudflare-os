@@ -29,7 +29,7 @@ import type { UserDurableObject } from "../user";
  * new workspace is born at (so it has nothing to migrate). The migrations themselves name
  * their versions literally, since each one's source and target are fixed for good.
  */
-export const OVERSEER_STORAGE_VERSION = 13;
+export const OVERSEER_STORAGE_VERSION = 14;
 
 /**
  * The most chat messages that migrateToBlueprintUpstreams() reads, over all of a workspace's
@@ -597,5 +597,18 @@ export function migrateToUploadDispositions(host: OverseerMigrationHost): void {
   host.storage.version.put(13);
   host.logger.info("enabled the upload disclosure", {
     event: "storage.migration.upload-dispositions.completed",
+  });
+}
+
+/**
+ * Version 13 -> 14: the agent-artifact half of the unified ledger (`workspaceArtifacts`) exists.
+ * A new collection starts empty; uploads keep their own `uploadDispositions` rows and are read
+ * through the same unified view (`listWorkspaceArtifacts()`). There is nothing to convert.
+ */
+export function migrateToWorkspaceArtifacts(host: OverseerMigrationHost): void {
+  if (host.storage.version.get() !== 13) return;
+  host.storage.version.put(14);
+  host.logger.info("enabled workspace artifacts", {
+    event: "storage.migration.workspace-artifacts.completed",
   });
 }

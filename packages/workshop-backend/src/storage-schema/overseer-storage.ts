@@ -26,6 +26,7 @@ import {
   type AlwaysAvailableResource,
   type AiChatMetadata, type BlueprintBindingAnnotation, type BlueprintMetadata,
   type ChatUploadDisposition,
+  type WorkspaceArtifact,
   type BlueprintOutput, type ChatGadgetPinRecord, type ChatTimelineHead, type CollaboratorRole, type GadgetUpstream,
   type GatekeeperCreationSpec, type PermissionEdge, type WorkpieceId,
 } from "@gadgets/workshop-shared/api";
@@ -1558,6 +1559,8 @@ export function makeOverseerStorage(storage: DurableObjectStorage) {
       //  13 = the upload disclosure: `uploadDispositions` holds one row per uploaded file from
       //       the moment its bytes land (see chat-upload-dispositions.ts and
       //       migrateToUploadDispositions() in overseer-migrations.ts).
+      //  14 = agent artifacts: `workspaceArtifacts` holds published artifacts (one unified row
+      //       shape with uploads, see workspace-artifacts.ts and migrateToWorkspaceArtifacts()).
       version: 0,
 
       // The workspace title. (Each chat, gatekeeper, and gadget has its own title, elsewhere.)
@@ -2055,6 +2058,15 @@ export function makeOverseerStorage(storage: DurableObjectStorage) {
       // `kept + quarantined + deleted + pending == total uploads` always holds. A quarantined
       // row records the path, the digest and the pattern class, never the matched value.
       uploadDispositions: collection<ChatUploadDisposition>()({
+        primaryKey: "id",
+      }),
+
+      // The agent-artifact half of the unified ledger: one row per published artifact, keyed
+      // `artifact:<artifact id>`. A row of the same shape as an upload row (kind, producer,
+      // digest, classification, disposition, location): user uploads live in
+      // `uploadDispositions` under `upload:<upload id>`. Together `listWorkspaceArtifacts()` reads
+      // one ledger; a message names either with `workspace://artifact/<id>`.
+      workspaceArtifacts: collection<WorkspaceArtifact>()({
         primaryKey: "id",
       }),
 

@@ -54,6 +54,10 @@
     "./ui-page": {
       "types": "./src/ui-page.ts",
       "import": "./src/ui-page.ts"
+    },
+    "./workspace-artifacts": {
+      "types": "./src/workspace-artifacts.ts",
+      "import": "./src/workspace-artifacts.ts"
     }
   },
   "scripts": {

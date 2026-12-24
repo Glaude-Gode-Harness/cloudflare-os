@@ -18,9 +18,12 @@ import {
   type AgentSpawnerEnvEntry, type AgentSpawnerInfo,
   type ChatAccessRequirement, type ChatAttachmentInfo, type ChatUploadDisposition, type ChatListOptions,
   type UploadDispositionCounts, type ChatAttachmentUploadOptions, type UploadSecretPatternClass,
-  type WaitingAsk, type WorkspaceSummary,
+  type CloneArtifactUrlInput, type PublishedWorkspaceArtifact, type PublishArtifactInput,
+  type WorkspaceArtifact, type WorkspaceArtifactContent, type WorkspaceArtifactCounts,
+  type WorkspaceArtifactProducer, type WaitingAsk, type WorkspaceSummary,
   type AdminGrantRecord, type FeedbackReportContext,
 } from "@gadgets/workshop-shared/api";
+import { findWorkspaceArtifactReferences } from "@gadgets/workshop-shared/workspace-artifacts";
 import { applyCodeChange, changedGadgets, codeChangeSerializedSize, composeCodeChange,
   MAX_CODE_CHANGE_SIZE, transformCodeChange, validateCodeChangeContent, validateCodeChangeSchema,
   isGitlinkRef, requireTextFiles, submoduleMessage, type BytesRef, type FileContent,
@@ -65,7 +68,7 @@ import {
   migrateToBranchIndex, migrateToChatIndexes, migrateToCreationSpecs, migrateToFrozenGadgetGrants,
   migrateToGitStorage,
   migrateToHeldStaging, migrateToMultiGadget, migrateToRejectedOrphans, migrateToSpawnerBindings,
-  migrateToUploadDispositions, migrateToWorkpieceTypes,
+  migrateToUploadDispositions, migrateToWorkpieceTypes, migrateToWorkspaceArtifacts,
 } from "./storage-schema/overseer-migrations";
 import type { Usage } from "@earendil-works/pi-ai";
 import {
@@ -184,6 +187,11 @@ import {
   uploadDispositionUploadId,
   uploadShouldScanForSecrets,
 } from "./chat-upload-dispositions";
+import {
+  buildArtifactRecord, cloneToArtifact, CloneUrlError, countWorkspaceArtifacts, findArtifactRow,
+  parseCloneUrl, producerFromAuthor, publishedArtifact, scanArtifactForSecrets, toWorkspaceArtifact,
+  type CloneCredentialEnv, type CloneFetch,
+} from "./workspace-artifacts";
 import { renderGadgetInBrowser } from "./browser-export";
 import { buildUiBundle } from "./ui-bundle";
 import {
@@ -1162,6 +1170,9 @@ class OverseerImpl implements AgentHooks {
   /** The deployment directory this workspace mirrors itself into; a field, like `users`, so tests
    * can replace it. */
   directories: DurableObjectNamespace<UserDirectoryDurableObject>;
+
+  /** The fetch the clone-URL floor uses; a field so tests can inject a fake source. */
+  cloneFetch: CloneFetch = (url, init) => fetch(url, init);
 
   /** Set by removeFromDirectory() so that this instance syncs nothing more; cleared when the
    * workspace is initialised. */
@@ -2828,6 +2839,7 @@ class OverseerImpl implements AgentHooks {
       migrateToCreationSpecs(this);
       // The upload disclosure's collection is new, so its migration only stamps the version.
       migrateToUploadDispositions(this);
+    migrateToWorkspaceArtifacts(this);
       if (this.storage.deleting.get() || this.#userUpdatesQueued()) {
         this.#userUpdatesRetryAt = this.#scheduledAlarm ?? Date.now() + 1_000;
         this.#updateAlarm();
@@ -8859,6 +8871,165 @@ class OverseerImpl implements AgentHooks {
     return countUploadDispositions(this.storage.uploadDispositions.list());
   }
 
+  // =======================================================================================
+  // The unified workspace artifact ledger (uploads + agent artifacts; see workspace-artifacts.ts)
+
+  #allArtifactRows(): ChatUploadDisposition[] {
+    return [
+      ...this.storage.uploadDispositions.list(),
+      ...this.storage.workspaceArtifacts.list(),
+    ];
+  }
+
+  /** Every ledger row (uploads and published artifacts), newest first. */
+  listWorkspaceArtifacts(): WorkspaceArtifact[] {
+    return this.#allArtifactRows().map(toWorkspaceArtifact).toSorted((a, b) =>
+      (b.publishedAt ?? b.uploadedAt).localeCompare(a.publishedAt ?? a.uploadedAt) ||
+      b.id.localeCompare(a.id));
+  }
+
+  /** Resolve one artifact by `workspace://artifact/<id>`, a bare id, or a row key. */
+  resolveWorkspaceArtifact(idOrReference: string): WorkspaceArtifact | undefined {
+    const row = findArtifactRow(this.#allArtifactRows(), idOrReference);
+    return row === undefined ? undefined : toWorkspaceArtifact(row);
+  }
+
+  /** Resolve one artifact and read the bytes stored under its digest. */
+  readWorkspaceArtifact(idOrReference: string): WorkspaceArtifactContent | undefined {
+    const row = findArtifactRow(this.#allArtifactRows(), idOrReference);
+    if (row === undefined) return undefined;
+    const artifact = toWorkspaceArtifact(row);
+    const oid = row.oid ?? row.digest;
+    return { artifact, content: this.gitCache.readBlob(validateGitOid(oid)) };
+  }
+
+  /** The unified ledger's counts; throws if its invariant does not hold. */
+  workspaceArtifactCounts(): WorkspaceArtifactCounts {
+    return countWorkspaceArtifacts(this.#allArtifactRows());
+  }
+
+  /**
+   * Publish bytes as an artifact: write the immutable Git blob, scan text-like content for a
+   * secrets pattern (class only), and write the ledger row with the producer recorded.
+   */
+  publishWorkspaceArtifact(
+    input: PublishArtifactInput, producer: WorkspaceArtifactProducer, author: AiChatAuthorInfo,
+  ): PublishedWorkspaceArtifact {
+    const name = sanitizeUploadName(input.name);
+    const mimeType = sanitizeUploadMimeType(input.mimeType);
+    const path = sanitizeUploadName(input.path) ?? name ?? "artifact";
+    const content = input.content;
+    const oid = this.gitCache.writeBlob(content).oid;
+    const secretPatternClass = scanArtifactForSecrets(
+      { path, ...(name !== undefined ? { name } : {}), mimeType }, content);
+    const artifactId = crypto.randomUUID();
+    const row = buildArtifactRecord({
+      artifactId, path,
+      ...(name !== undefined ? { name } : {}),
+      mimeType, oid, size: content.byteLength, producer, author,
+      ...(input.chatId !== undefined ? { chatId: input.chatId } : {}),
+      ...(secretPatternClass !== undefined ? { secretPatternClass } : {}),
+    });
+    this.storage.workspaceArtifacts.put(row);
+    return publishedArtifact(row);
+  }
+
+  /**
+   * Clone a GitHub or Cloudflare Artifacts Git URL into the workspace with a credential
+   * reference (never the URL's userinfo token), store the archive as an artifact and return
+   * its id + digest. The stored source URL is sanitized.
+   */
+  async cloneWorkspaceArtifactFromUrl(
+    input: CloneArtifactUrlInput, producer: WorkspaceArtifactProducer, author: AiChatAuthorInfo,
+  ): Promise<PublishedWorkspaceArtifact> {
+    const result = await cloneToArtifact(
+      input, producer, author, this.env as unknown as CloneCredentialEnv, this.cloneFetch);
+    const oid = this.gitCache.writeBlob(result.clone.bytes).oid;
+    const row = buildArtifactRecord({
+      artifactId: result.artifactId, path: result.clone.path, name: result.clone.path,
+      mimeType: result.clone.mimeType, oid, size: result.clone.bytes.byteLength,
+      producer, author, source: result.clone.source,
+      ...(input.chatId !== undefined ? { chatId: input.chatId } : {}),
+      ...(result.secretPatternClass !== undefined ? { secretPatternClass: result.secretPatternClass } : {}),
+    });
+    this.storage.workspaceArtifacts.put(row);
+    await this.ctx.storage.sync();
+    return publishedArtifact(row);
+  }
+
+  // AgentHooks: the producer's publish/clone and the consumer's resolve by reference.
+
+  async publishArtifactForAgent(
+    chatId: number, author: AiChatAuthorInfo,
+    input: { path: string; content: string; mimeType?: string },
+  ): Promise<PublishedWorkspaceArtifact> {
+    const content = new TextEncoder().encode(input.content);
+    const published = this.publishWorkspaceArtifact(
+      {
+        path: input.path, content, chatId,
+        ...(input.mimeType !== undefined ? { mimeType: input.mimeType } : {}),
+      },
+      producerFromAuthor(author), author);
+    await this.ctx.storage.sync();
+    return published;
+  }
+
+  async cloneArtifactForAgent(
+    chatId: number, author: AiChatAuthorInfo, input: CloneArtifactUrlInput,
+  ): Promise<PublishedWorkspaceArtifact> {
+    return this.cloneWorkspaceArtifactFromUrl(
+      { ...input, chatId }, producerFromAuthor(author), author);
+  }
+
+  async resolveArtifactForAgent(
+    _chatId: number, reference: string,
+  ): Promise<{ artifact: WorkspaceArtifact; text?: string }> {
+    const resolved = this.readWorkspaceArtifact(reference);
+    if (resolved === undefined) {
+      throw new Error(`Workspace artifact not found: ${reference}`);
+    }
+    const artifact = resolved.artifact;
+    const textLike = artifact.mimeType.startsWith("text/") ||
+      artifact.mimeType === "application/json" || artifact.mimeType === "application/x-ndjson";
+    const text = textLike && resolved.content.byteLength <= 256 * 1024
+      ? new TextDecoder("utf-8", { fatal: false, ignoreBOM: true }).decode(resolved.content)
+      : undefined;
+    return { artifact, ...(text !== undefined ? { text } : {}) };
+  }
+
+  /**
+   * Recognize GitHub and Cloudflare Artifacts clone URLs in a chat message and replace each with
+   * `workspace://artifact/<id>` after cloning it server-side with a credential reference. A URL
+   * carrying credentials is refused (its token is never used or stored); an unsupported host is
+   * left as ordinary text. Returns the rewritten text.
+   */
+  async rewriteCloneUrlsInMessage(
+    message: string, author: AiChatAuthorInfo,
+  ): Promise<string> {
+    if (!/https?:\/\/|git@/i.test(message)) return message;
+    const urls: string[] = [];
+    const pattern = /(?:https?:\/\/|git@)[^\s<>"'`)\]]+/gi;
+    for (const match of message.matchAll(pattern)) {
+      const candidate = match[0].replace(/[.,;:!?]+$/, "");
+      try {
+        // Only supported clone targets are rewritten; other URLs are left untouched.
+        parseCloneUrl(candidate);
+        if (!urls.includes(candidate)) urls.push(candidate);
+      } catch (error) {
+        // A credential-bearing URL on a supported clone host is refused at ingest, so its token
+        // never reaches the chat log or the clone handler.
+        if (error instanceof CloneUrlError && error.code === "credentials_in_url") throw error;
+      }
+    }
+    let rewritten = message;
+    for (const url of urls) {
+      const published = await this.cloneWorkspaceArtifactFromUrl(
+        { url }, producerFromAuthor(author), author);
+      rewritten = rewritten.split(url).join(published.reference);
+    }
+    return rewritten;
+  }
+
   // The pending upload row a blob-backed handle without an uploadId belongs to: the same
   // uploader's most recent pending row for that blob. Adopting its upload id as the attachment's
   // id keeps one row per upload, updated in place, for clients that did not pass an uploadId.
@@ -10390,6 +10561,13 @@ class OverseerImpl implements AgentHooks {
     if (!message.trim() && !hasAttachments) {
       throw new Error("Cannot send an empty chat message.");
     }
+    // Every artifact a message names must resolve in the workspace ledger, so the consumer can
+    // resolve it by id later; a dangling reference is refused before it enters the chat log.
+    for (const id of findWorkspaceArtifactReferences(message)) {
+      if (this.resolveWorkspaceArtifact(id) === undefined) {
+        throw new Error(`Chat message references workspace artifact ${id}, which does not exist.`);
+      }
+    }
     return {message};
   }
 
@@ -10530,6 +10708,9 @@ class OverseerImpl implements AgentHooks {
     }
     this.assertChatModePermitted(mode);
     let canonicalAttachments = this.canonicalizeChatAttachmentRefs(attachments, userMeta.profile);
+    if (typeof initialMessage === "string") {
+      initialMessage = await this.rewriteCloneUrlsInMessage(initialMessage, userMeta.profile);
+    }
     let prepared = await this.#prepareChatMessage(
         initialMessage, (canonicalAttachments?.length ?? 0) > 0);
 
@@ -10622,6 +10803,9 @@ class OverseerImpl implements AgentHooks {
     this.assertChatNotActive(chatId);
     using _chatMessageReservation = this.reserveChatMessagePreparation(chatId);
     await this.#migrateChatAttachments(chatId);
+    if (typeof message === "string") {
+      message = await this.rewriteCloneUrlsInMessage(message, userMeta.profile);
+    }
     let prepared = await this.#prepareChatMessage(
         message, (canonicalAttachments?.length ?? 0) > 0, chatId);
 
@@ -16088,6 +16272,7 @@ class OverseerClientInterface extends RpcTarget implements Overseer {
       defaultGadgetId: this.impl.defaultGadgetId,
       storageBytes: this.impl.reportedStorageBytes(),
       uploads: this.impl.uploadDispositionCounts(),
+      artifacts: this.impl.workspaceArtifactCounts(),
     };
     if (!this.isOwner) {
       result.owner = await retryOnDoReset(() => this.#owner.whoami(), this.impl.logger);
@@ -16116,6 +16301,7 @@ class OverseerClientInterface extends RpcTarget implements Overseer {
       defaultGadgetId: this.impl.defaultGadgetId,
       storageBytes: this.impl.reportedStorageBytes(),
       uploads: this.impl.uploadDispositionCounts(),
+      artifacts: this.impl.workspaceArtifactCounts(),
     };
     if (owner) metadata.owner = owner;
 
@@ -16182,6 +16368,21 @@ class OverseerClientInterface extends RpcTarget implements Overseer {
       update: uploadDispositionsChanged,
       remove: uploadDispositionsChanged,
     };
+    // The unified ledger's count is live through this: a publish or a chat's deletion changes it.
+    let artifactsChanged = () => {
+      queueMicrotask(() => {
+        let counts = this.impl.workspaceArtifactCounts();
+        let previous = metadata.artifacts;
+        if (previous !== undefined && previous.pending === counts.pending &&
+            previous.kept === counts.kept && previous.quarantined === counts.quarantined &&
+            previous.deleted === counts.deleted && previous.total === counts.total) return;
+        metadata.artifacts = counts;
+        callback(metadata).catch(unsubscribe);
+      });
+    };
+    let artifactsSubscriber = {
+      add: artifactsChanged, update: artifactsChanged, remove: artifactsChanged,
+    };
 
     let unsubscribe = () => {
       this.impl.storage.title.unsubscribe(titleSubscriber);
@@ -16190,6 +16391,7 @@ class OverseerClientInterface extends RpcTarget implements Overseer {
       this.impl.storage.ownerInvitesOnly.unsubscribe(ownerInvitesOnlySubscriber);
       this.impl.storage.actions.unsubscribe(actionsSubscriber);
       this.impl.storage.uploadDispositions.unsubscribe(uploadDispositionsSubscriber);
+      this.impl.storage.workspaceArtifacts.unsubscribe(artifactsSubscriber);
       this.impl.storageBytesSubscribers.delete(storageSubscriber);
       callback[Symbol.dispose]();
     };
@@ -16200,6 +16402,7 @@ class OverseerClientInterface extends RpcTarget implements Overseer {
     this.impl.storage.ownerInvitesOnly.subscribe(ownerInvitesOnlySubscriber);
     this.impl.storage.actions.subscribe(actionsSubscriber);
     this.impl.storage.uploadDispositions.subscribe(uploadDispositionsSubscriber);
+    this.impl.storage.workspaceArtifacts.subscribe(artifactsSubscriber);
     this.impl.storageBytesSubscribers.add(storageSubscriber);
 
     callback(metadata).catch(unsubscribe);
@@ -17267,6 +17470,33 @@ class OverseerClientInterface extends RpcTarget implements Overseer {
     return this.impl.listUploadDispositions();
   }
 
+  // The unified workspace artifact ledger (uploads + published artifacts) and its resolve/read
+  // paths. A chat message names an artifact with `workspace://artifact/<id>`; the consumer
+  // resolves it here, never by fetching a URL. Not for "use" sessions.
+  async publishArtifact(input: PublishArtifactInput): Promise<PublishedWorkspaceArtifact> {
+    const author = await this.#getClientProfile();
+    const published = this.impl.publishWorkspaceArtifact(input, producerFromAuthor(author), author);
+    await this.impl.ctx.storage.sync();
+    return published;
+  }
+
+  async cloneArtifactFromUrl(input: CloneArtifactUrlInput): Promise<PublishedWorkspaceArtifact> {
+    const author = await this.#getClientProfile();
+    return this.impl.cloneWorkspaceArtifactFromUrl(input, producerFromAuthor(author), author);
+  }
+
+  async resolveArtifact(idOrReference: string): Promise<WorkspaceArtifact | undefined> {
+    return this.impl.resolveWorkspaceArtifact(idOrReference);
+  }
+
+  async readArtifact(idOrReference: string): Promise<WorkspaceArtifactContent | undefined> {
+    return this.impl.readWorkspaceArtifact(idOrReference);
+  }
+
+  async listWorkspaceArtifacts(): Promise<WorkspaceArtifact[]> {
+    return this.impl.listWorkspaceArtifacts();
+  }
+
   // Existing clients page by compaction checkpoint. Bounded UI reads can cross those boundaries:
   // compaction summarizes the model's context but never deletes the underlying messages.
   async getChatHistory(chatId: number, beforeSequence?: number, limit?: number): Promise<AiChatHistoryPage> {
@@ -17442,6 +17672,10 @@ class OverseerClientInterface extends RpcTarget implements Overseer {
     // A steer runs on the running turn's model, so it is queued before the sender's model is
     // looked up: a collaborator need not have that model.
     let author = await this.#getClientProfile();
+    // A clone URL is recognized before it reaches the queue, so a steer never stores a token URL.
+    if (typeof message === "string") {
+      message = await this.impl.rewriteCloneUrlsInMessage(message, author);
+    }
     if (this.impl.steerRunningTurn(chatId, this.clientUserId, author, message, options)) {
       return;
     }
@@ -18198,6 +18432,19 @@ class UseOverseerInterface extends RpcTarget implements Overseer {
     this.#deny();
   }
   async listUploadDispositions(): Promise<ChatUploadDisposition[]> { this.#deny(); }
+  async publishArtifact(_input: PublishArtifactInput): Promise<PublishedWorkspaceArtifact> {
+    this.#deny();
+  }
+  async cloneArtifactFromUrl(_input: CloneArtifactUrlInput): Promise<PublishedWorkspaceArtifact> {
+    this.#deny();
+  }
+  async resolveArtifact(_idOrReference: string): Promise<WorkspaceArtifact | undefined> {
+    this.#deny();
+  }
+  async readArtifact(_idOrReference: string): Promise<WorkspaceArtifactContent | undefined> {
+    this.#deny();
+  }
+  async listWorkspaceArtifacts(): Promise<WorkspaceArtifact[]> { this.#deny(); }
   async setChatTitle(_chatId: number, _title: string): Promise<void> { this.#deny(); }
   async setChatMode(_chatId: number, _mode: ChatMode): Promise<void> { this.#deny(); }
   async mergeChanges(_chatId: number, _options?: MergeChangesOptions)

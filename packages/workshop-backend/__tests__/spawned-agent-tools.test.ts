@@ -111,8 +111,9 @@ describe("spawned agent tools", () => {
     let offered = await runScriptedTurn(impl, chatId, [fauxAssistantMessage(fauxText("Done."))]);
 
     expect(offered).toEqual([[
-      "createWorktree", "describeBinding", "editFile", "executeCode", "grep", "observeUserChanges",
-      "readFile", "webFetch", "writeFile",
+      "cloneArtifact", "createWorktree", "describeBinding", "editFile", "executeCode", "grep",
+      "observeUserChanges", "publishArtifact", "readFile", "resolveArtifact", "webFetch",
+      "writeFile",
     ]]);
   }));
 
