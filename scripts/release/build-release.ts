@@ -32,7 +32,7 @@ import {
   collectAssets, collectModules, firstTwoByteCharacter, stableStringify, type CollectedAssets,
 } from "./hash-lib.ts";
 import {
-  generateManifest, readDeployablePackages, readDeployInputs,
+  assertDeployableConfig, generateManifest, readDeployablePackages, readDeployInputs,
   type DeployablePackage, type WorkerBuild,
 } from "./manifest-lib.ts";
 
@@ -359,6 +359,9 @@ async function main() {
   mkdirSync(join(args.out, "assets"), { recursive: true });
 
   const packages = readDeployablePackages(PACKAGES_DIR);
+  // Fail closed before spending on bundles: a config with the local-dev zero UUID or an
+  // unsubstituted `$` placeholder in a D1 binding would deploy and fail only at query time.
+  for (const pkg of packages) assertDeployableConfig(pkg.name, pkg.config);
 
   // 1. Every bundle, overlapping.
   const { bundles, assets } = await buildAll(packages, args.concurrency);

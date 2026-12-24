@@ -68,12 +68,13 @@ const asDbRow = (values: readonly (string | number | null)[]): DispositionLedger
 
 describe("the disposition ledger D1 row mapping", () => {
   it("maps an upload row into the full projection shape and back", () => {
-    const values = dispositionLedgerValues("workspace-1", upload(), NOW);
+    const values = dispositionLedgerValues("workspace-1", upload(), 7, NOW);
     expect(values).toHaveLength(DISPOSITION_LEDGER_COLUMNS.length);
     const db = asDbRow(values);
     expect(db).toMatchObject({
       id: "upload:11111111-1111-4111-8111-111111111111",
       workspace_id: "workspace-1",
+      seq: 7,
       kind: "upload",
       name: ".env.local",
       path: ".env.local",
@@ -104,6 +105,7 @@ describe("the disposition ledger D1 row mapping", () => {
     expect(record).toMatchObject({
       id: "upload:11111111-1111-4111-8111-111111111111",
       workspaceId: "workspace-1",
+      seq: 7,
       projectedAt: NOW.toISOString(),
       kind: "upload",
       chatId: 3,
@@ -126,11 +128,12 @@ describe("the disposition ledger D1 row mapping", () => {
   });
 
   it("maps an agent artifact, its producer, publication and sanitized clone source", () => {
-    const values = dispositionLedgerValues("workspace-2", artifact, NOW);
+    const values = dispositionLedgerValues("workspace-2", artifact, 9, NOW);
     const db = asDbRow(values);
     expect(db).toMatchObject({
       id: "artifact:22222222-2222-4222-8222-222222222222",
       workspace_id: "workspace-2",
+      seq: 9,
       kind: "artifact",
       path: "Repo.tar.gz",
       mime: "application/gzip",
@@ -150,6 +153,7 @@ describe("the disposition ledger D1 row mapping", () => {
     expect(record).toMatchObject({
       id: artifact.id,
       workspaceId: "workspace-2",
+      seq: 9,
       kind: "artifact",
       producer: artifact.producer,
       publishedAt: artifact.publishedAt,
@@ -163,7 +167,8 @@ describe("the disposition ledger D1 row mapping", () => {
   it("keeps flagged and quarantined as distinct dispositions across every state", () => {
     for (const disposition of ["pending", "kept", "flagged", "quarantined", "deleted"] as const) {
       const db = asDbRow(dispositionLedgerValues(
-        "workspace-3", upload({ disposition, secretMatch: undefined }), NOW));
+        "workspace-3", upload({ disposition, secretMatch: undefined }), 1, NOW));
+      expect(db.seq).toBe(1);
       expect(db.disposition).toBe(disposition);
       expect(dispositionLedgerRecord(db).disposition).toBe(disposition);
     }

@@ -30,6 +30,49 @@ export interface BindingDecl {
   binding: string;
 }
 
+/** A D1 binding declaration in wrangler.jsonc (database_id/name are placeholders or dev values). */
+export interface D1DatabaseDecl extends BindingDecl {
+  database_id?: string;
+  database_name?: string;
+  jurisdiction?: string;
+}
+
+/**
+ * The local-dev/test D1 database id, never valid to deploy: a D1 binding with this id or with an
+ * unsubstituted `$` placeholder fails at query time, not at deploy time. The release step refuses
+ * the config instead (see assertDeployableConfig and build-release.ts).
+ */
+const DEV_PLACEHOLDER_DATABASE_ID = "00000000-0000-0000-0000-000000000000";
+
+/**
+ * Refuse a deployable config that would ship a D1 binding with the local-dev zero UUID or an
+ * unsubstituted `$` placeholder (e.g. `$D1_DISPOSITION_DB_NAME` in database_id/name). The release
+ * manifest replaces the database name with its own `$D1_<BINDING>_NAME` placeholder; the
+ * deploy-side renderer substitutes that, and errors on an unknown type or placeholder.
+ */
+export function assertDeployableConfig(pkgName: string, config: WranglerConfig): void {
+  for (const d1 of config.d1_databases ?? []) {
+    if (typeof d1.database_id === "string" &&
+        d1.database_id.toLowerCase() === DEV_PLACEHOLDER_DATABASE_ID) {
+      throw new Error(
+          `${pkgName}/wrangler.jsonc d1 binding ${d1.binding} carries the local-dev zero-UUID ` +
+          `database_id (${DEV_PLACEHOLDER_DATABASE_ID}); D1 would fail at query time. Set a real ` +
+          `database_id for wrangler dev or let the release manifest provision the database by ` +
+          `name (database_name is replaced with $D1_${d1.binding}_NAME).`);
+    }
+    for (const [field, value] of [
+      ["database_id", d1.database_id], ["database_name", d1.database_name],
+    ] as const) {
+      if (typeof value === "string" && value.includes("$")) {
+        throw new Error(
+            `${pkgName}/wrangler.jsonc d1 binding ${d1.binding} has an unsubstituted ` +
+            `placeholder in ${field} (${value}); the release manifest creates the ` +
+            `$D1_${d1.binding}_NAME placeholder itself, and the deploy-side renderer substitutes it.`);
+      }
+    }
+  }
+}
+
 /** A KV namespace binding declaration. `preview_id` names a local-dev Miniflare namespace only. */
 export interface KvNamespaceDecl extends BindingDecl {
   preview_id?: string;
@@ -126,7 +169,7 @@ export interface WranglerConfig {
   /** KV namespace bindings; ids become `$KV_<BINDING>_ID` placeholders. */
   kv_namespaces?: KvNamespaceDecl[];
   /** D1 database bindings; names become `$D1_<BINDING>_NAME` placeholders. */
-  d1_databases?: BindingDecl[];
+  d1_databases?: D1DatabaseDecl[];
   /** R2 bucket bindings; names become `$R2_<BINDING>_NAME` placeholders. */
   r2_buckets?: BindingDecl[];
   /** Worker Loader bindings (the Gadget sandbox). */
@@ -466,6 +509,8 @@ export function buildWorkerEntry(
     throw new Error(`${pkgName}/wrangler.jsonc has key(s) this generator doesn't handle: ` +
         unknownKeys.join(", "));
   }
+  // Fail closed before a D1 binding with a dev-only id or unsubstituted placeholder can ship.
+  assertDeployableConfig(pkgName, config);
   if (config.artifacts && !ARTIFACTS_CUT_ALLOWED.has(pkgName)) {
     throw new Error(`${pkgName} declares an artifacts binding; only gatekeeper-context's is ` +
         `known (and cut). Decide how customer instances should handle this one.`);

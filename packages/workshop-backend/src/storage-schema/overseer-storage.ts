@@ -26,6 +26,7 @@ import {
   type AlwaysAvailableResource,
   type AiChatMetadata, type BlueprintBindingAnnotation, type BlueprintMetadata,
   type ChatUploadDisposition,
+  type UploadDisposition,
   type WorkspaceArtifact,
   type BlueprintOutput, type ChatGadgetPinRecord, type ChatTimelineHead, type CollaboratorRole, type GadgetUpstream,
   type GatekeeperCreationSpec, type PermissionEdge, type WorkpieceId,
@@ -1566,8 +1567,10 @@ export function makeOverseerStorage(storage: DurableObjectStorage) {
       //       `flagged` (identified, still readable, owner notified) in both `uploadDispositions`
       //       and `workspaceArtifacts` (see migrateQuarantinedToFlagged()).
       //  16 = the D1 projection: the existing ledger rows are backfilled once into the Workshop
-      //       Worker's `DISPOSITION_DB` database (the system of record stays this DO's storage;
-      //       see migrateDispositionLedgerBackfill() and disposition-projection.ts).
+      //       Worker's `DISPOSITION_DB` database, stamped with the DO's monotonic sequence and
+      //       giving `dispositionProjectionSeq` its starting high-water mark (the system of record
+      //       stays this DO's storage; see migrateDispositionLedgerBackfill() and
+      //       disposition-projection.ts).
       version: 0,
 
       // The workspace title. (Each chat, gatekeeper, and gadget has its own title, elsewhere.)
@@ -1606,6 +1609,11 @@ export function makeOverseerStorage(storage: DurableObjectStorage) {
       nextChatId: 0,
       nextHookId: 0,
       nextAgentCallId: 0,
+
+      // The disposition ledger's monotonic projection sequence. Bumped in the same DO storage
+      // transaction as every ledger write, so it survives a DO reset/recreation and never restarts
+      // at 1 while D1 still holds rows. Reconciliation compares it with D1's MAX(seq).
+      dispositionProjectionSeq: 0,
 
       // OBSOLETE: deadWorktreeIds existed to facilitate hiding worktrees from clients, but we
       // no longer do that. Noted here since old workspaces may still have a singleton by this
@@ -2058,6 +2066,14 @@ export function makeOverseerStorage(storage: DurableObjectStorage) {
         },
       }),
 
+      // The durable projection outbox: one row per disposition-ledger transition, keyed by the
+      // DO's monotonic sequence. Written in the same DO storage transaction as the ledger row and
+      // removed only after its D1 projection batch lands, so a failed write is retried forever
+      // (across DO resets) and reconciliation can see a missing seq. See disposition-projection.ts.
+      dispositionOutbox: collection<DispositionProjectionOutboxRecord>()({
+        primaryKey: "seq",
+      }),
+
       // The upload disclosure: one row per uploaded file, keyed `upload:<upload id>` (see
       // chat-upload-dispositions.ts). Written when the bytes land, so an abandoned session leaves
       // its row; updated in place when the upload is attached (`kept` or `flagged`) and when its
@@ -2095,6 +2111,31 @@ export function makeOverseerStorage(storage: DurableObjectStorage) {
     }
   });
 }
+
+/**
+ * One durable disposition-projection unit (the `dispositionOutbox` collection): the ledger row
+ * snapshot and the transition it records, keyed by the DO's monotonic per-workspace sequence. It
+ * is written in the same DO storage transaction as the ledger row and removed only after its D1
+ * projection batch lands; a failed write therefore survives DO resets and is retried forever.
+ * `fromDisposition` is undefined only for the row's creation (D1 `from_disposition` NULL).
+ */
+export type DispositionProjectionOutboxRecord = {
+  /** The DO's monotonic per-workspace sequence for this transition. */
+  seq: number;
+  /** The ledger row id (`upload:<id>` or `artifact:<id>`). */
+  id: string;
+  /** The row snapshot as it stood at this transition. */
+  row: ChatUploadDisposition | WorkspaceArtifact;
+  /** Absent on creation; the previous disposition otherwise. */
+  fromDisposition?: UploadDisposition;
+  /** The disposition this transition lands on (same as row.disposition). */
+  toDisposition: UploadDisposition;
+  /** ISO-8601 UTC instant of the transition. */
+  at: string;
+  /** Who made the transition. */
+  by?: AiChatAuthorInfo;
+  reason?: string;
+};
 
 /** What a user's User DO is still owed of a workspace (see `pendingUserUpdates`). */
 export type PendingUserUpdate = {

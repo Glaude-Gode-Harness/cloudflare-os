@@ -3836,6 +3836,15 @@ export interface AdminApi {
   listDispositionLedger(options?: DispositionLedgerQuery): Promise<DispositionLedgerPage>;
 
   /**
+   * The disposition projection's completeness check, per workspace known to the directory (plus
+   * any workspace with D1 rows): the Overseer's current sequence minus D1's `MAX(seq)` for that
+   * workspace. `seqDiff > 0` means a projected row/transition is missing while D1's counts may
+   * still say invariant_holds = 1; `reconciled` is true only at 0. Read-only; the Overseer alarm
+   * also runs this per workspace and logs `disposition.reconciliation.failed` when it is > 0.
+   */
+  listDispositionLedgerReconciliation(): Promise<DispositionLedgerReconciliation[]>;
+
+  /**
    * Set how much of a workspace and of a user's account inspectWorkspace() and inspectUser() may
    * show (see ADMIN_WORKSPACE_ACCESS_LEVELS), DEFAULT_ADMIN_WORKSPACE_ACCESS by default. Throws
    * for a value that is not a level, and for a level above the deployment's maximum
@@ -4536,7 +4545,23 @@ export const DISPOSITION_LEDGER_MAX_LIMIT = 500;
  */
 export type DispositionLedgerRecord = WorkspaceArtifact & {
   workspaceId: string;
+  /** The DO's monotonic sequence for this row's latest projected transition. */
+  seq: number;
   projectedAt: string;
+};
+
+/**
+ * The completeness check for one workspace's disposition projection: the Overseer's current
+ * sequence (`doMaxSeq`) minus the highest sequence actually present in D1 (`d1MaxSeq`). `seqDiff`
+ * > 0 means at least one projected transition is missing from D1; the D1 rows can still agree
+ * with one another (invariant_holds = 1) while this is positive. `reconciled` is `seqDiff === 0`.
+ */
+export type DispositionLedgerReconciliation = {
+  workspaceId: string;
+  doMaxSeq: number;
+  d1MaxSeq: number;
+  seqDiff: number;
+  reconciled: boolean;
 };
 
 /** Per-workspace disposition counts from the projection, with the ledger invariant's verdict. */

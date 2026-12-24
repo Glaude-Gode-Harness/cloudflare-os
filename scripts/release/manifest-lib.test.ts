@@ -13,7 +13,8 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { collectAssets, collectModules, stableStringify } from "./hash-lib.ts";
 import {
-  generateManifest, readDeployablePackages, readDeployInputs, releaseShortName,
+  assertDeployableConfig, buildWorkerEntry, generateManifest, readDeployablePackages,
+  readDeployInputs, releaseShortName,
 } from "./manifest-lib.ts";
 
 const RELEASE = dirname(fileURLToPath(import.meta.url));
@@ -67,6 +68,40 @@ test("manifest generated from real configs matches the golden file", () => {
       "manifest changed. If the wrangler.jsonc change is intentional, verify the deploy " +
       "service handles it, then regenerate: UPDATE_GOLDEN=1 node --test " +
       "scripts/release/manifest-lib.test.ts");
+});
+
+test("the release step refuses a dev-only D1 id or an unsubstituted $ placeholder", () => {
+  const backend = readTestWorkerBuilds().find(worker => worker.pkgName === "workshop-backend");
+  assert.ok(backend, "workshop-backend fixture build missing");
+  const withD1 = (d1: { binding: string; database_id?: string; database_name?: string }) => ({
+    ...backend, config: { ...backend.config, d1_databases: [d1] },
+  });
+  // A config carrying the local-dev zero UUID would deploy and fail only at query time.
+  assert.throws(
+      () => buildWorkerEntry(withD1({
+        binding: "DISPOSITION_DB",
+        database_id: "00000000-0000-0000-0000-000000000000",
+        database_name: "gadgets-disposition-ledger",
+      })),
+      /zero-UUID/);
+  // The manifest generator creates $D1_<BINDING>_NAME itself; a config that already carries the
+  // placeholder (in either field) was never substituted and must not ship.
+  assert.throws(
+      () => buildWorkerEntry(withD1({
+        binding: "DISPOSITION_DB",
+        database_id: "$D1_DISPOSITION_DB_NAME",
+        database_name: "gadgets-disposition-ledger",
+      })),
+      /unsubstituted placeholder/);
+  assert.throws(
+      () => buildWorkerEntry(withD1({
+        binding: "DISPOSITION_DB",
+        database_id: "11111111-1111-4111-8111-111111111111",
+        database_name: "$D1_DISPOSITION_DB_NAME",
+      })),
+      /unsubstituted placeholder/);
+  // The real config passes the assertion.
+  assert.doesNotThrow(() => assertDeployableConfig("workshop-backend", backend.config));
 });
 
 test("every $-token in binding templates and vars uses known placeholder syntax", () => {

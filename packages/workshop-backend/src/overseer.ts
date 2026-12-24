@@ -17,7 +17,8 @@ import {
   type AdminWriteRecord, type ObserverBindingPathStep,
   type AgentSpawnerEnvEntry, type AgentSpawnerInfo,
   type ChatAccessRequirement, type ChatAttachmentInfo, type ChatUploadDisposition, type ChatListOptions,
-  type UploadDispositionCounts, type ChatAttachmentUploadOptions, type UploadSecretPatternClass,
+  type UploadDisposition, type UploadDispositionCounts, type ChatAttachmentUploadOptions,
+  type UploadSecretPatternClass, type DispositionLedgerReconciliation,
   type CloneArtifactUrlInput, type PublishedWorkspaceArtifact, type PublishArtifactInput,
   type WorkspaceArtifact, type WorkspaceArtifactContent, type WorkspaceArtifactCounts,
   type WorkspaceArtifactProducer, type WaitingAsk, type WorkspaceSummary,
@@ -71,7 +72,9 @@ import {
   migrateToUploadDispositions, migrateToWorkpieceTypes, migrateToWorkspaceArtifacts,
   migrateQuarantinedToFlagged, migrateDispositionLedgerBackfill,
 } from "./storage-schema/overseer-migrations";
-import { DispositionProjector } from "./disposition-projection";
+import {
+  DispositionProjector, readWorkspaceDispositionReconciliation,
+} from "./disposition-projection";
 import type { Usage } from "@earendil-works/pi-ai";
 import {
   AiModelGatekeeperProps,
@@ -790,6 +793,11 @@ const ALARM_HANDLER_BUDGET_MS = 10 * 60_000;
 const ALARM_MAX_RETRIES = 6;
 const AGENT_RESUME_MAX_ATTEMPTS = 4;
 
+// How often an idle Overseer's alarm retries the D1 disposition projection and checks
+// completeness (doMaxSeq - D1 MAX(seq)); a lost row stays queued until it lands, and a gap is
+// logged as `disposition.reconciliation.failed`.
+const DISPOSITION_RECONCILE_INTERVAL_MS = 15 * 60_000;
+
 // The agent-authored records Overseer.waitForAgent() returns (see there).
 const WAIT_FOR_AGENT_RESULT_TYPES =
     new Set(["message", "error", "action", "connectionRequest", "webFetchRequest"]);
@@ -1142,7 +1150,7 @@ type ChatStateReaders = {
 class OverseerImpl implements AgentHooks {
   public storage: OverseerStorage;
   readonly logger: ReturnType<typeof createWorkshopLogger>;
-  // Write-through queue for the D1 projection of the disposition ledger (see
+  // Drain for the durable outbox that projects the disposition ledger into D1 (see
   // disposition-projection.ts); the DO's storage is the system of record.
   #dispositionProjection: DispositionProjector;
 
@@ -1246,6 +1254,10 @@ class OverseerImpl implements AgentHooks {
   // True while alarm() runs (see runAlarmTasks); #updateAlarm defers to its end.
   #inAlarmHandler = false;
   #scheduledAlarm: number | null | undefined;
+  // When the disposition-ledger projection is next retried and reconciled (see
+  // reconcileDispositionLedger). Held in memory: on DO start it is due immediately, so the alarm
+  // re-checks as soon as the instance wakes.
+  #dispositionReconcileAt = 0;
 
   // Drains of pending agent calls currently in flight, by chat (see drainPendingAgentCalls).
   #pendingCallDrains = new Map<number, Promise<void>>();
@@ -1570,6 +1582,11 @@ class OverseerImpl implements AgentHooks {
       times.push(this.#agentKeepAliveTime);
     }
 
+    // The disposition projection retries and reconciliation run on a schedule, even when the
+    // workspace has no other alarm work: a failed D1 write must not wait for the next mutation.
+    this.#dispositionReconcileAt ||= Date.now() + DISPOSITION_RECONCILE_INTERVAL_MS;
+    times.push(this.#dispositionReconcileAt);
+
     let next = times.length > 0 ? Math.max(notBefore, Math.min(...times)) : null;
     this.#setAlarm(next);
   }
@@ -1633,12 +1650,18 @@ class OverseerImpl implements AgentHooks {
       }
       do {
         this.#resumeInterruptedAgents();
-        let results = await Promise.allSettled([
+        const tasks: Promise<unknown>[] = [
           this.waitForAllAgentsToComplete(),
           this.drainAllPendingAgentCalls(),
           this.deliverDirtyChats(),
           this.deliverUserUpdates(),
-        ]);
+        ];
+        // The scheduled retry + completeness check for the disposition projection. On failure the
+        // alarm is retried by the platform, and the due time stays unadvanced.
+        if (Date.now() >= this.#dispositionReconcileAt) {
+          tasks.push(this.reconcileDispositionLedger());
+        }
+        let results = await Promise.allSettled(tasks);
         for (let result of results) {
           if (result.status === "rejected") throw result.reason;
         }
@@ -2735,9 +2758,13 @@ class OverseerImpl implements AgentHooks {
 
   constructor(public ctx: DurableObjectState, public env: Cloudflare.Env) {
     this.logger = logger.with({ gadgetId: ctx.id.toString() });
-    this.#dispositionProjection = new DispositionProjector(
-      this.ctx, this.env, this.ctx.id.toString(), this.logger);
     this.storage = makeOverseerStorage(ctx.storage);
+    this.#dispositionProjection = new DispositionProjector(
+      this.ctx, this.env, this.ctx.id.toString(), this.logger, {
+        listOutbox: () => [...this.storage.dispositionOutbox.list()],
+        deleteOutbox: (seq) => { this.storage.dispositionOutbox.delete(seq); },
+        doMaxSeq: () => this.storage.dispositionProjectionSeq.get(),
+      });
     this.gitCache = new WorkspaceGitCache(this.storage, {
       pull: (gatekeeperId, oids, hints) => this.#pullGitObjects(gatekeeperId, oids, hints),
     }, byteLength => this.#assertRoomForFile(byteLength));
@@ -2860,6 +2887,10 @@ class OverseerImpl implements AgentHooks {
     // Resume outside the critical section, before blocked events are delivered. On failure,
     // blockConcurrencyWhile already aborted the object; consume its rejection and retry on wake.
     }).then(() => {
+      // Resume a projection drain left in the durable outbox by a DO reset, and arm the alarm so
+      // the periodic retry/reconciliation runs even for an otherwise idle workspace.
+      this.#dispositionProjection.resume();
+      this.#updateAlarm();
       this.#resumeInterruptedAgents();
       if (this.storage.deleting.get() || this.#userUpdatesQueued()) {
         this.ctx.waitUntil(this.deliverUserUpdates());
@@ -8872,8 +8903,50 @@ class OverseerImpl implements AgentHooks {
       ...input,
       ...(existing !== undefined ? { uploadedAt: existing.uploadedAt } : {}),
     });
-    this.storage.uploadDispositions.put(row);
-    this.#dispositionProjection.record(row);
+    this.writeUploadDisposition(row, existing?.disposition);
+    this.#dispositionProjection.requestDrain();
+  }
+
+  /**
+   * Write one upload ledger row and its durable projection outbox entry in the same DO storage
+   * transaction (seq + row + outbox commit or roll back together). `fromDisposition` is absent only
+   * when the row is created; every later write names the disposition it transitioned from.
+   */
+  writeUploadDisposition(row: ChatUploadDisposition, fromDisposition?: UploadDisposition): void {
+    this.ctx.storage.transactionSync(() => {
+      const seq = (this.storage.dispositionProjectionSeq.get() ?? 0) + 1;
+      this.storage.dispositionProjectionSeq.put(seq);
+      this.storage.uploadDispositions.put(row);
+      this.storage.dispositionOutbox.put({
+        seq,
+        id: row.id,
+        row,
+        ...(fromDisposition !== undefined ? { fromDisposition } : {}),
+        toDisposition: row.disposition,
+        at: row.disposedAt ?? row.uploadedAt,
+        by: row.disposedBy ?? row.uploader,
+        ...(row.reason !== undefined ? { reason: row.reason } : {}),
+      });
+    });
+  }
+
+  /** As writeUploadDisposition, for a published agent artifact. */
+  writeWorkspaceArtifact(row: WorkspaceArtifact, fromDisposition?: UploadDisposition): void {
+    this.ctx.storage.transactionSync(() => {
+      const seq = (this.storage.dispositionProjectionSeq.get() ?? 0) + 1;
+      this.storage.dispositionProjectionSeq.put(seq);
+      this.storage.workspaceArtifacts.put(row);
+      this.storage.dispositionOutbox.put({
+        seq,
+        id: row.id,
+        row,
+        ...(fromDisposition !== undefined ? { fromDisposition } : {}),
+        toDisposition: row.disposition,
+        at: row.disposedAt ?? row.uploadedAt,
+        by: row.disposedBy ?? row.uploader,
+        ...(row.reason !== undefined ? { reason: row.reason } : {}),
+      });
+    });
   }
 
   /** The workspace's upload rows, newest upload first, for the bin. */
@@ -8887,17 +8960,59 @@ class OverseerImpl implements AgentHooks {
     return countUploadDispositions(this.storage.uploadDispositions.list());
   }
 
-  /** Queue one already-stored ledger row for the D1 projection (see disposition-projection.ts). */
-  recordDispositionProjection(row: ChatUploadDisposition): void {
-    this.#dispositionProjection.record(row);
+  /** Schedule a drain of the durable projection outbox (no-op when empty). */
+  requestDispositionProjectionDrain(): void {
+    this.#dispositionProjection.requestDrain();
   }
 
   /**
-   * Wait for every queued D1 projection write of this workspace. Rejects if D1 refused one (the
-   * rows stay queued); the DO storage remains the system of record.
+   * Wait for every outboxed D1 projection transition of this workspace. Rejects if D1 refused one
+   * (the entries stay in the durable outbox); the DO storage remains the system of record.
    */
   async flushDispositionProjection(): Promise<void> {
     await this.#dispositionProjection.flush();
+  }
+
+  /**
+   * Scheduled completeness check (called by the Overseer alarm when due): first retry the durable
+   * outbox forever until it lands, then compare the DO's persisted sequence with D1's MAX(seq).
+   * Logs `disposition.reconciliation.failed` when doMaxSeq - d1MaxSeq > 0 (a missing projected
+   * transition; invariant_holds may still be 1), and `disposition.reconciliation.ahead` when D1 is
+   * ahead (the DO sequence was lost, which must not happen). Throws a failed outbox retry so the
+   * alarm retries. Returns the report for tests.
+   */
+  async reconcileDispositionLedger(): Promise<DispositionLedgerReconciliation> {
+    let retryError: unknown;
+    try {
+      await this.flushDispositionProjection();
+    } catch (error) {
+      retryError = error;
+    }
+    const workspaceId = this.ctx.id.toString();
+    const report = await readWorkspaceDispositionReconciliation(
+      this.env.DISPOSITION_DB, workspaceId, this.storage.dispositionProjectionSeq.get());
+    if (report.seqDiff > 0) {
+      this.logger.error(
+        `disposition ledger projection is missing ${report.seqDiff} sequence(s): ` +
+        `do_max_seq=${report.doMaxSeq}, d1_max_seq=${report.d1MaxSeq}`, {
+          event: "disposition.reconciliation.failed",
+          durableObjectId: workspaceId,
+          oidCount: report.seqDiff,
+        });
+    } else if (report.seqDiff < 0) {
+      this.logger.error(
+        `disposition ledger projection is ahead of the DO sequence: ` +
+        `do_max_seq=${report.doMaxSeq}, d1_max_seq=${report.d1MaxSeq}`, {
+          event: "disposition.reconciliation.ahead",
+          durableObjectId: workspaceId,
+          oidCount: -report.seqDiff,
+        });
+    }
+    if (retryError === undefined) {
+      this.#dispositionReconcileAt = Date.now() + DISPOSITION_RECONCILE_INTERVAL_MS;
+    }
+    if (retryError !== undefined) throw retryError;
+    return report;
   }
 
   // =======================================================================================
@@ -8959,8 +9074,8 @@ class OverseerImpl implements AgentHooks {
       ...(input.chatId !== undefined ? { chatId: input.chatId } : {}),
       ...(secretPatternClass !== undefined ? { secretPatternClass } : {}),
     });
-    this.storage.workspaceArtifacts.put(row);
-    this.#dispositionProjection.record(row);
+    this.writeWorkspaceArtifact(row);
+    this.#dispositionProjection.requestDrain();
     return publishedArtifact(row);
   }
 
@@ -8982,8 +9097,8 @@ class OverseerImpl implements AgentHooks {
       ...(input.chatId !== undefined ? { chatId: input.chatId } : {}),
       ...(result.secretPatternClass !== undefined ? { secretPatternClass: result.secretPatternClass } : {}),
     });
-    this.storage.workspaceArtifacts.put(row);
-    this.#dispositionProjection.record(row);
+    this.writeWorkspaceArtifact(row);
+    this.#dispositionProjection.requestDrain();
     await this.ctx.storage.sync();
     return publishedArtifact(row);
   }
@@ -9148,8 +9263,7 @@ class OverseerImpl implements AgentHooks {
       digest, size: attachment.size, uploader,
       ...(secretPatternClass !== undefined ? { secretPatternClass } : {}),
     });
-    this.storage.uploadDispositions.put(row);
-    this.#dispositionProjection.record(row);
+    this.writeUploadDisposition(row, existing?.disposition);
   }
 
   // Look up the attachments that the client wants to send.
@@ -10775,6 +10889,8 @@ class OverseerImpl implements AgentHooks {
           chatId, timestamp, userMeta.profile, prepared, capsules, canonicalAttachments, formats,
           focus, scratchWorktree, scratchWorktree?.commitId);
     });
+    // The commit transaction staged any upload transition in the durable outbox; drain it now.
+    this.#dispositionProjection.requestDrain();
 
     if (prepared.message !== undefined && userMeta.aiModel) {
       this.startAgent(chatId, userMeta.aiModel, userMeta.profile, clientUser.id.toString());
@@ -10893,6 +11009,8 @@ class OverseerImpl implements AgentHooks {
       this.#liveWindowCache.delete(chatId);
       throw error;
     }
+    // The commit transaction staged any upload transition in the durable outbox; drain it now.
+    this.#dispositionProjection.requestDrain();
 
     if (runsAgentTurn && userMeta.aiModel) {
       this.startAgent(chatId, userMeta.aiModel, userMeta.profile, clientUser.id.toString());
@@ -15035,6 +15153,14 @@ export class OverseerDurableObject extends DurableObject<Cloudflare.Env> {
   }
 
   /**
+   * The DO's persisted disposition-projection sequence (the `do_max_seq` in reconciliation). Read
+   * by AdminApi.listDispositionLedgerReconciliation(); the alarm check runs inside the DO itself.
+   */
+  async getDispositionProjectionSeq(): Promise<number> {
+    return this.impl.storage.dispositionProjectionSeq.get();
+  }
+
+  /**
    * `notifyClosed` should be invoked when the return `Overseer` stub is disposed, which is used
    * by AuthenticatedApiImpl.#openWorkspaceInternal() to detect Durable Object disconnects. An
    * open of a workspace that exists, by anyone but the owner, is recorded as a `sharing/v1` `open`.
@@ -17805,7 +17931,6 @@ class OverseerClientInterface extends RpcTarget implements Overseer {
     // is canonical in each message's ChatAttachmentRef, so no separate attachment index is needed.
     // The upload disclosure rows are kept, marked deleted: a file cannot leave the system without
     // a row saying so.
-    const deletedLedgerRows: ChatUploadDisposition[] = [];
     this.impl.ctx.storage.transactionSync(() => {
       for (let msg of this.impl.storage.chats.list({prefix: chatKeyPrefix(chatId)})) {
         if (msg.type === "message") {
@@ -17820,14 +17945,14 @@ class OverseerClientInterface extends RpcTarget implements Overseer {
       }
       for (let record of Array.from(this.impl.storage.uploadDispositions.list())) {
         if (record.chatId === chatId) {
-          const row = buildUploadDeletedRecord(record, discarding);
-          this.impl.storage.uploadDispositions.put(row);
-          deletedLedgerRows.push(row);
+          this.impl.writeUploadDisposition(
+            buildUploadDeletedRecord(record, discarding), record.disposition);
         }
       }
     });
-    // Project the deletions after the transaction commits, never a row it rolled back.
-    for (const row of deletedLedgerRows) this.impl.recordDispositionProjection(row);
+    // Project the deletions after the transaction commits (the outbox entries rolled back with it
+    // if it failed).
+    this.impl.requestDispositionProjectionDrain();
 
     // Clean up agentCallbackArgs for this chat, and any calls to its agent not yet delivered.
     for (let entry of this.impl.storage.agentCallbackArgs.list(

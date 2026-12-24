@@ -23,7 +23,7 @@ import { retryOnDoReset } from "../do-retry";
 import { commitIdentityForAuthor, type WorkspaceGitCache } from "../git-cache";
 import type { createWorkshopLogger } from "../observability";
 import type { UserDurableObject } from "../user";
-import { upsertDispositionLedgerRows } from "../disposition-projection";
+import { applyDispositionProjectionEntry } from "../disposition-projection";
 
 /**
  * The current storage schema version: the one the last migration below stamps, and the one a
@@ -647,18 +647,37 @@ export function migrateQuarantinedToFlagged(host: OverseerMigrationHost): void {
 /**
  * Version 15 -> 16: backfill the existing Durable Object ledger rows (`uploadDispositions` +
  * `workspaceArtifacts`) into the D1 projection (see disposition-projection.ts and
- * migrations/0001_disposition_ledger.sql). The DO storage remains the system of record; this is a
- * one-time upsert of every existing row, idempotent if the migration is retried. It is
- * asynchronous because it writes D1, so the Overseer runs it under blockConcurrencyWhile before
- * accepting requests. The D1 schema must already be applied (wrangler d1 migrations apply).
+ * migrations/0001_disposition_ledger.sql + migrations/0002_disposition_ledger_reconciliation.sql).
+ * Each existing row is stamped with a sequence (1..N) and gets its creation disposition_event
+ * (`from_disposition` NULL); the DO's persisted `dispositionProjectionSeq` takes N so later
+ * transitions continue the sequence rather than restarting at 1. The backfill runs once (the
+ * version stamp is its guard); a later lost row stays in the durable DO outbox and is retried by
+ * the projector and the Overseer alarm forever. Idempotent if the migration is retried before the
+ * version stamp (row upsert by id, event INSERT OR IGNORE by workspace+seq). The DO storage
+ * remains the system of record; the D1 schema must already be applied (wrangler d1 migrations
+ * apply).
  */
 export async function migrateDispositionLedgerBackfill(host: OverseerMigrationHost): Promise<void> {
   if (host.storage.version.get() !== 15) return;
+  const workspaceId = host.ctx.id.toString();
   const rows = [
     ...host.storage.uploadDispositions.list(),
     ...host.storage.workspaceArtifacts.list(),
   ];
-  await upsertDispositionLedgerRows(host.env.DISPOSITION_DB, host.ctx.id.toString(), rows);
+  let seq = 0;
+  for (const row of rows) {
+    seq++;
+    await applyDispositionProjectionEntry(host.env.DISPOSITION_DB, workspaceId, {
+      seq,
+      id: row.id,
+      row,
+      toDisposition: row.disposition,
+      at: row.disposedAt ?? row.uploadedAt,
+      by: row.disposedBy ?? row.uploader,
+      ...(row.reason !== undefined ? { reason: row.reason } : {}),
+    });
+  }
+  host.storage.dispositionProjectionSeq.put(seq);
   host.storage.version.put(16);
   host.logger.info("backfilled the disposition ledger into the D1 projection", {
     event: "storage.migration.disposition-ledger.completed",

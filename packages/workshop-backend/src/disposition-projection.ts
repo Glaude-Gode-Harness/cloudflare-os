@@ -1,27 +1,40 @@
-// The disposition ledger's D1 projection (T-705 item 1; see migrations/0001_disposition_ledger.sql
-// and migrations/README.md).
+// The disposition ledger's D1 projection (T-705).
 //
 // SYSTEM OF RECORD: the Overseer Durable Object's storage collections `uploadDispositions` and
-// `workspaceArtifacts`. This module writes and reads the D1 table `disposition_ledger`, a joinable
-// read model for audit, NOC and trajectory consumers. The Overseer records a row here after every
-// ledger write (ingest, commit, delete, publish); the DO storage migration 15 -> 16 backfills the
-// existing rows once. If the projection and the DO ever disagree, the DO wins: the next write or a
-// backfill's upsert repairs the projected row. The projection never deletes a row (a chat deletion
-// marks its rows `deleted`).
+// `workspaceArtifacts`. This module writes and reads the D1 tables in
+// migrations/0001_disposition_ledger.sql and migrations/0002_disposition_ledger_reconciliation.sql:
+// a joinable read model for audit, NOC and trajectory consumers, and an append-only record of
+// disposition transitions.
 //
-// The projection keeps the same invariant as the ledger:
-//   kept + flagged + quarantined + deleted + pending == total.
+// Each ledger write gets a monotonic per-workspace sequence from DO storage
+// (`dispositionProjectionSeq`, persisted so a DO reset/recreation continues the sequence) and an
+// entry in the durable DO outbox (`dispositionOutbox`). The outbox entry carries the row snapshot
+// and the transition (from_disposition is undefined only for the row's creation). The projector
+// drains the outbox in sequence order: it upserts the row with INSERT ... ON CONFLICT(id) DO
+// UPDATE (never INSERT OR REPLACE) and appends a disposition_event in the same D1 batch, then
+// removes the outbox entry. A failed row stays in the outbox (and later rows wait behind it), so
+// the projector/Overseer alarm retries it forever until it lands.
+//
+// COMPLETENESS (reconciliation): D1 keeps no separate head row. The D1 high-water mark is
+// derived from the rows: COALESCE(MAX(seq), 0) per workspace. Comparing the DO's current sequence
+// (`doMaxSeq`) with D1's MAX(seq) gives `seqDiff`; > 0 means a projected transition is missing
+// even though disposition_ledger_counts.invariant_holds may still read 1. The Overseer alarm runs
+// this check per workspace and logs `disposition.reconciliation.failed` when it is > 0; the admin
+// read API exposes the same check across workspaces. The DO storage remains the source of truth.
+//
+// The ledger keeps its invariant: kept + flagged + quarantined + deleted + pending == total.
 
 import type {
   AiChatAuthorInfo, ChatUploadDisposition, DispositionLedgerCounts, DispositionLedgerPage,
-  DispositionLedgerQuery, DispositionLedgerRecord, UploadClassification, UploadDisposition,
-  UploadLocation, UploadSecretPatternClass, WorkspaceArtifact, WorkspaceArtifactKind,
-  WorkspaceArtifactProducer, WorkspaceArtifactSource,
+  DispositionLedgerQuery, DispositionLedgerReconciliation, DispositionLedgerRecord,
+  UploadClassification, UploadDisposition, UploadLocation, UploadSecretPatternClass,
+  WorkspaceArtifact, WorkspaceArtifactKind, WorkspaceArtifactProducer, WorkspaceArtifactSource,
 } from "@gadgets/workshop-shared/api";
 import {
   DISPOSITION_LEDGER_DEFAULT_LIMIT, DISPOSITION_LEDGER_MAX_LIMIT,
 } from "@gadgets/workshop-shared/api";
 import type { WorkshopLogger } from "./observability";
+import type { DispositionProjectionOutboxRecord } from "./storage-schema/overseer-storage";
 import { toWorkspaceArtifact } from "./workspace-artifacts";
 
 /** The D1 table holding the projected ledger rows. */
@@ -30,13 +43,17 @@ export const DISPOSITION_LEDGER_TABLE = "disposition_ledger";
 export const DISPOSITION_LEDGER_COUNTS_VIEW = "disposition_ledger_counts";
 /** Flagged/quarantined rows for audit/NOC/trajectory (a D1 view). */
 export const DISPOSITION_LEDGER_SECURITY_EVENTS_VIEW = "disposition_ledger_security_events";
+/** The D1 high-water mark per workspace (a D1 view; no separate head row). */
+export const DISPOSITION_LEDGER_WATERMARKS_VIEW = "disposition_ledger_watermarks";
+/** Append-only disposition transition history. */
+export const DISPOSITION_EVENT_TABLE = "disposition_event";
 
 /** The columns of `disposition_ledger`, in insertion order. */
 export const DISPOSITION_LEDGER_COLUMNS = [
-  "id", "workspace_id", "kind", "name", "path", "digest", "oid", "size", "mime", "uploaded_at",
-  "uploader", "uploader_kind", "uploader_id", "uploader_name", "classification", "disposition",
-  "disposed_at", "disposed_by", "disposed_by_kind", "disposed_by_id", "disposed_by_name",
-  "reason", "secret_pattern_class", "location", "chat_id",
+  "id", "workspace_id", "seq", "kind", "name", "path", "digest", "oid", "size", "mime",
+  "uploaded_at", "uploader", "uploader_kind", "uploader_id", "uploader_name", "classification",
+  "disposition", "disposed_at", "disposed_by", "disposed_by_kind", "disposed_by_id",
+  "disposed_by_name", "reason", "secret_pattern_class", "location", "chat_id",
   "producer", "producer_kind", "producer_id", "producer_name", "published_at",
   "source", "source_kind", "source_host", "source_url", "source_ref", "projected_at",
 ] as const;
@@ -60,10 +77,18 @@ export type DispositionLedgerCountDbRow = {
   invariant_holds: string | number | null;
 };
 
-const INSERT_SQL = `INSERT OR REPLACE INTO ${DISPOSITION_LEDGER_TABLE} ` +
+const INSERT_SQL = `INSERT INTO ${DISPOSITION_LEDGER_TABLE} ` +
   `(${DISPOSITION_LEDGER_COLUMNS.join(", ")}) ` +
-  `VALUES (${DISPOSITION_LEDGER_COLUMNS.map(() => "?").join(", ")})`;
-
+  `VALUES (${DISPOSITION_LEDGER_COLUMNS.map(() => "?").join(", ")}) ` +
+  // Explicit column updates: never REPLACE, which would delete-and-insert and could revert omitted
+  // columns to defaults. Every non-primary-key column is listed.
+  `ON CONFLICT(id) DO UPDATE SET ` +
+  DISPOSITION_LEDGER_COLUMNS.filter((column) => column !== "id")
+    .map((column) => `${column} = excluded.${column}`).join(", ");
+const EVENT_SQL =
+  `INSERT OR IGNORE INTO ${DISPOSITION_EVENT_TABLE} ` +
+  `(id, workspace_id, seq, from_disposition, to_disposition, at, by, by_id, by_name, reason) ` +
+  `VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 const SELECT_COLUMNS = DISPOSITION_LEDGER_COLUMNS.join(", ");
 const COUNT_COLUMNS = "workspace_id, total, pending, kept, flagged, quarantined, deleted, " +
   "invariant_holds";
@@ -77,11 +102,12 @@ const jsonOrNull = (value: unknown): string | null =>
 
 /**
  * The D1 values for one unified ledger row, in DISPOSITION_LEDGER_COLUMNS order. Pure: the row's
- * JSON fields are serialized and the scalar join columns are derived from the same row. `now` is
- * the projection write's UTC instant.
+ * JSON fields are serialized and the scalar join columns derived from the same row. `seq` is the
+ * DO's monotonic transition sequence; `now` is the projection write's UTC instant.
  */
 export function dispositionLedgerValues(
-  workspaceId: string, row: ChatUploadDisposition | WorkspaceArtifact, now: Date = new Date(),
+  workspaceId: string, row: ChatUploadDisposition | WorkspaceArtifact, seq: number,
+  now: Date = new Date(),
 ): DispositionLedgerValues {
   const artifact = toWorkspaceArtifact(row);
   const uploader = artifact.uploader;
@@ -91,6 +117,7 @@ export function dispositionLedgerValues(
   return [
     artifact.id,
     workspaceId,
+    seq,
     artifact.kind,
     artifact.name ?? null,
     artifact.path,
@@ -174,35 +201,36 @@ export function dispositionLedgerRecord(row: DispositionLedgerDbRow): Dispositio
   return {
     ...artifact,
     workspaceId: String(row.workspace_id),
+    seq: Number(row.seq ?? 0),
     projectedAt: String(row.projected_at),
   };
 }
 
-/** One upsert of one unified ledger row into the projection. */
-export async function upsertDispositionLedgerRow(
-  db: D1Database, workspaceId: string, row: ChatUploadDisposition | WorkspaceArtifact,
+/**
+ * Apply one outbox transition to D1 in one batch: upsert the row (explicit ON CONFLICT update) and
+ * append the disposition_event (`INSERT OR IGNORE` so a retry of the same seq does not duplicate).
+ * Either both land or neither does; the outbox keeps the entry until this resolves.
+ */
+export async function applyDispositionProjectionEntry(
+  db: D1Database, workspaceId: string, entry: DispositionProjectionOutboxRecord,
   now: Date = new Date(),
 ): Promise<void> {
-  await db.prepare(INSERT_SQL)
-    .bind(...dispositionLedgerValues(workspaceId, row, now))
-    .run();
-}
-
-/**
- * Upsert many rows (backfill and batched projection). Uses D1 batch in bounded chunks so one
- * backfill does not exceed a statement's bind budget.
- */
-export async function upsertDispositionLedgerRows(
-  db: D1Database, workspaceId: string,
-  rows: Iterable<ChatUploadDisposition | WorkspaceArtifact>, now: Date = new Date(),
-): Promise<void> {
-  const statements: D1PreparedStatement[] = [];
-  for (const row of rows) {
-    statements.push(db.prepare(INSERT_SQL).bind(...dispositionLedgerValues(workspaceId, row, now)));
-  }
-  for (let i = 0; i < statements.length; i += 50) {
-    await db.batch(statements.slice(i, i + 50));
-  }
+  const rowStatement = db.prepare(INSERT_SQL)
+    .bind(...dispositionLedgerValues(workspaceId, entry.row, entry.seq, now));
+  const eventStatement = db.prepare(EVENT_SQL).bind(
+    entry.id,
+    workspaceId,
+    entry.seq,
+    entry.fromDisposition ?? null,
+    entry.toDisposition,
+    entry.at,
+    jsonOrNull(entry.by),
+    entry.by?.type ?? null,
+    entry.by?.id ?? null,
+    entry.by?.name ?? null,
+    entry.reason ?? null,
+  );
+  await db.batch([rowStatement, eventStatement]);
 }
 
 export interface ReadDispositionLedgerQuery extends DispositionLedgerQuery {}
@@ -260,7 +288,8 @@ function validateQuery(query: ReadDispositionLedgerQuery): {
 
 /**
  * Read the D1 projection: matching rows, per-workspace counts (with the invariant checked), and
- * the total matching count. Throws if any returned counts row fails the invariant.
+ * the total matching count. Throws if any returned counts row fails the invariant. This proves D1
+ * is internally consistent; `readWorkspaceDispositionReconciliation` proves it is complete.
  */
 export async function readDispositionLedger(
   db: D1Database, query: ReadDispositionLedgerQuery = {},
@@ -307,14 +336,71 @@ export async function readDispositionLedger(
 }
 
 /**
- * The Overseer's write-through queue into the D1 projection. `record` is synchronous and safe
- * inside a DO storage transaction (it only updates memory and hands a promise to waitUntil);
- * `flush` awaits every queued write and rejects on a D1 failure, leaving the failed rows queued
- * for the next attempt. A failed background write is logged, never swallowed as success; the DO
- * remains the source of record.
+ * Completeness of one workspace's projection: the DO's current sequence (`doMaxSeq`) minus D1's
+ * COALESCE(MAX(seq), 0). > 0 means at least one projected transition is missing; 0 means every
+ * sequence through the DO's high-water is present; < 0 means D1 is ahead of the DO's persisted
+ * sequence (the counter was lost/reset, which must not happen).
+ */
+export async function readWorkspaceDispositionReconciliation(
+  db: D1Database, workspaceId: string, doMaxSeq: number,
+): Promise<DispositionLedgerReconciliation> {
+  if (typeof workspaceId !== "string" || workspaceId.length === 0 ||
+      workspaceId.length > 128) {
+    throw new TypeError("workspaceId must be a non-empty string of at most 128 characters.");
+  }
+  if (typeof doMaxSeq !== "number" || !Number.isInteger(doMaxSeq) || doMaxSeq < 0) {
+    throw new TypeError("doMaxSeq must be a non-negative whole number.");
+  }
+  const row = await db.prepare(
+      `SELECT COALESCE(MAX(seq), 0) AS d1_max_seq FROM ${DISPOSITION_LEDGER_TABLE} ` +
+      `WHERE workspace_id = ?`)
+    .bind(workspaceId)
+    .first<{ d1_max_seq: number }>();
+  const d1MaxSeq = Number(row?.d1_max_seq ?? 0);
+  const seqDiff = doMaxSeq - d1MaxSeq;
+  return { workspaceId, doMaxSeq, d1MaxSeq, seqDiff, reconciled: seqDiff === 0 };
+}
+
+/**
+ * Completeness across workspaces for the admin read API. `doMaxSeqs` maps each workspace id to
+ * the current sequence read from its Overseer (the scheduled check is per-Overseer, in the alarm).
+ * Workspaces only present in D1 are also returned (with doMaxSeq 0) so orphaned rows are visible.
+ */
+export async function readDispositionReconciliation(
+  db: D1Database, doMaxSeqs: ReadonlyMap<string, number>,
+): Promise<DispositionLedgerReconciliation[]> {
+  const rows = await db.prepare(
+      `SELECT workspace_id, d1_max_seq FROM ${DISPOSITION_LEDGER_WATERMARKS_VIEW} ` +
+      `ORDER BY workspace_id ASC`)
+    .all<{ workspace_id: string | number | null; d1_max_seq: string | number | null }>();
+  const d1Max = new Map<string, number>();
+  for (const row of rows.results ?? []) {
+    d1Max.set(String(row.workspace_id), Number(row.d1_max_seq ?? 0));
+  }
+  const workspaceIds = new Set([...doMaxSeqs.keys(), ...d1Max.keys()]);
+  return [...workspaceIds].toSorted().map((workspaceId) => {
+    const doMaxSeq = doMaxSeqs.get(workspaceId) ?? 0;
+    const d1MaxSeq = d1Max.get(workspaceId) ?? 0;
+    const seqDiff = doMaxSeq - d1MaxSeq;
+    return { workspaceId, doMaxSeq, d1MaxSeq, seqDiff, reconciled: seqDiff === 0 };
+  });
+}
+
+/** What the projector reads from the Overseer DO's storage: the durable outbox and the counter. */
+export interface DispositionProjectionStore {
+  listOutbox(): DispositionProjectionOutboxRecord[];
+  deleteOutbox(seq: number): void;
+  doMaxSeq(): number;
+}
+
+/**
+ * The Overseer's D1 projection drain. The durable outbox in DO storage is the queue; `requestDrain`
+ * hands a drain to `waitUntil`, `flush` awaits/retries it (rejecting if D1 refuses a row, with the
+ * entry left queued), and `resume` schedules a drain on DO start when the outbox is non-empty. A
+ * failed row blocks later entries so D1's MAX(seq) lags the DO's sequence until it is retried and
+ * the reconciliation gap stays positive for the alarm/read.
  */
 export class DispositionProjector {
-  readonly #pending = new Map<string, ChatUploadDisposition | WorkspaceArtifact>();
   #drain: Promise<void> | undefined;
 
   constructor(
@@ -322,18 +408,24 @@ export class DispositionProjector {
     private readonly env: Pick<Cloudflare.Env, "DISPOSITION_DB">,
     private readonly workspaceId: string,
     private readonly logger: WorkshopLogger,
+    private readonly store: DispositionProjectionStore,
   ) {}
 
-  /** Queue one row's latest state for the projection; a newer state of the same id replaces it. */
-  record(row: ChatUploadDisposition | WorkspaceArtifact): void {
-    this.#pending.set(row.id, row);
-    this.ctx.waitUntil(this.#drainQueue().catch((error: unknown) => this.#logFailure(error)));
+  /** Schedule a drain of whatever is in the durable outbox (a no-op when it is empty). */
+  requestDrain(): void {
+    if (this.store.listOutbox().length === 0) return;
+    this.ctx.waitUntil(this.#drainOnce().catch((error: unknown) => this.#logFailure(error)));
   }
 
-  /** Wait for every queued write; rejects if D1 refuses one, with the rows left queued. */
+  /** Resume a drain left queued across a DO reset/restart. */
+  resume(): void {
+    this.requestDrain();
+  }
+
+  /** Wait for every queued transition; rejects on D1 failure with the entries left in the outbox. */
   async flush(): Promise<void> {
-    while (this.#drain !== undefined || this.#pending.size > 0) {
-      await this.#drainQueue();
+    while (this.#drain !== undefined || this.store.listOutbox().length > 0) {
+      await this.#drainOnce();
     }
   }
 
@@ -344,36 +436,39 @@ export class DispositionProjector {
     });
   }
 
-  #drainQueue(): Promise<void> {
+  #drainOnce(): Promise<void> {
     if (this.#drain !== undefined) return this.#drain;
-    const drain = (async () => {
-      while (this.#pending.size > 0) {
-        const batch = [...this.#pending.values()];
-        this.#pending.clear();
-        try {
-          await upsertDispositionLedgerRows(this.env.DISPOSITION_DB, this.workspaceId, batch);
-        } catch (error) {
-          // Keep the failed rows queued (unless a newer state arrived meanwhile) for the next
-          // attempt; the error is rethrown so an explicit flush sees the failure.
-          for (const row of batch) {
-            if (!this.#pending.has(row.id)) this.#pending.set(row.id, row);
-          }
-          throw error;
-        }
-      }
-    })();
+    const drain = this.#runDrain();
     this.#drain = drain;
     void drain.then(() => {
       if (this.#drain === drain) this.#drain = undefined;
-      // A row recorded in the gap after the loop saw an empty queue but before the in-flight slot
-      // cleared: hand its drain to waitUntil like any other background write.
-      if (this.#pending.size > 0) {
-        this.ctx.waitUntil(this.#drainQueue().catch((error: unknown) => this.#logFailure(error)));
-      }
+      if (this.store.listOutbox().length > 0) this.requestDrain();
     }, () => {
-      // A failed drain leaves its rows queued for the next record/flush; do not spin retrying.
       if (this.#drain === drain) this.#drain = undefined;
     }).catch(() => {});
     return drain;
+  }
+
+  async #runDrain(): Promise<void> {
+    for (;;) {
+      const entries = this.store.listOutbox();
+      if (entries.length === 0) return;
+      let failure: unknown;
+      let processed = 0;
+      for (const entry of entries) {
+        try {
+          await applyDispositionProjectionEntry(this.env.DISPOSITION_DB, this.workspaceId, entry);
+        } catch (error) {
+          failure = error;
+          break;
+        }
+        processed++;
+      }
+      // Remove only the entries whose D1 batch landed. A failed entry and everything after it
+      // stay in the outbox (the sequence stays ordered) for the next drain/retry.
+      for (let i = 0; i < processed; i++) this.store.deleteOutbox(entries[i].seq);
+      if (failure !== undefined) throw failure;
+      if (this.store.listOutbox().length === 0) return;
+    }
   }
 }
