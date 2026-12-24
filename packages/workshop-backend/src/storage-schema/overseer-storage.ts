@@ -1561,6 +1561,10 @@ export function makeOverseerStorage(storage: DurableObjectStorage) {
       //       migrateToUploadDispositions() in overseer-migrations.ts).
       //  14 = agent artifacts: `workspaceArtifacts` holds published artifacts (one unified row
       //       shape with uploads, see workspace-artifacts.ts and migrateToWorkspaceArtifacts()).
+      //  15 = the disposition rename: a v0.1 secrets match was recorded as `quarantined`, which
+      //       is now the separate state for a moved, read-restricted file; those old rows become
+      //       `flagged` (identified, still readable, owner notified) in both `uploadDispositions`
+      //       and `workspaceArtifacts` (see migrateQuarantinedToFlagged()).
       version: 0,
 
       // The workspace title. (Each chat, gatekeeper, and gadget has its own title, elsewhere.)
@@ -2053,10 +2057,12 @@ export function makeOverseerStorage(storage: DurableObjectStorage) {
 
       // The upload disclosure: one row per uploaded file, keyed `upload:<upload id>` (see
       // chat-upload-dispositions.ts). Written when the bytes land, so an abandoned session leaves
-      // its row; updated in place when the upload is attached (`kept` or `quarantined`) and when
-      // its chat is deleted (`deleted`). Rows are never deleted, so the invariant
-      // `kept + quarantined + deleted + pending == total uploads` always holds. A quarantined
-      // row records the path, the digest and the pattern class, never the matched value.
+      // its row; updated in place when the upload is attached (`kept` or `flagged`) and when its
+      // chat is deleted (`deleted`). Rows are never deleted, so the invariant
+      // `kept + flagged + quarantined + deleted + pending == total uploads` always holds. A
+      // flagged row records the path, the digest and the pattern class, never the matched value;
+      // `quarantined` is the separate state for a moved, read-restricted file (no v0.1 path emits
+      // it).
       uploadDispositions: collection<ChatUploadDisposition>()({
         primaryKey: "id",
       }),
@@ -2065,7 +2071,8 @@ export function makeOverseerStorage(storage: DurableObjectStorage) {
       // `artifact:<artifact id>`. A row of the same shape as an upload row (kind, producer,
       // digest, classification, disposition, location): user uploads live in
       // `uploadDispositions` under `upload:<upload id>`. Together `listWorkspaceArtifacts()` reads
-      // one ledger; a message names either with `workspace://artifact/<id>`.
+      // one ledger; a message names either with `workspace://artifact/<id>`. Its invariant is
+      // `kept + flagged + quarantined + deleted + pending == total artifacts`.
       workspaceArtifacts: collection<WorkspaceArtifact>()({
         primaryKey: "id",
       }),

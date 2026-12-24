@@ -11,9 +11,11 @@ import type {
 /**
  * The upload disclosure's bin: a visible count of the workspace's uploads that opens a non-modal
  * list of the rows — file, classification, disposition and location — and turns a secrets match
- * into a quarantine notice naming where the file is, never deleting it and never offering delete
- * (spec §4, §5). The count is live through the workspace metadata's `uploads` counts; the rows are
- * fetched from `Overseer.listUploadDispositions()`.
+ * into a flagged notice naming where the file is, never deleting it and never offering delete
+ * (spec §4, §5). `flagged` is identified, still readable, owner notified; `quarantined` is the
+ * separate state (moved, read restricted) the enum carries for later. The count is live through
+ * the workspace metadata's `uploads` counts; the rows are fetched from
+ * `Overseer.listUploadDispositions()`.
  */
 export type UploadBinProps = {
   overseer: RpcStub<Overseer>;
@@ -21,14 +23,18 @@ export type UploadBinProps = {
 };
 
 const EMPTY_COUNTS: UploadDispositionCounts = {
-  pending: 0, kept: 0, quarantined: 0, deleted: 0, total: 0,
+  pending: 0, kept: 0, flagged: 0, quarantined: 0, deleted: 0, total: 0,
 };
 
 const fileLabel = (row: ChatUploadDisposition) => row.name ?? row.path;
 
-/** "3 files kept, 1 quarantined, 0 deleted" (with pending appended when any). */
+/**
+ * "3 files kept, 1 flagged, 0 deleted", with ", N quarantined" when any are quarantined and
+ * ", N pending" when any are pending.
+ */
 export const uploadDispositionSummary = (counts: UploadDispositionCounts): string => {
-  const line = `${counts.kept} files kept, ${counts.quarantined} quarantined, ` +
+  const quarantined = counts.quarantined > 0 ? `, ${counts.quarantined} quarantined` : "";
+  const line = `${counts.kept} files kept, ${counts.flagged} flagged${quarantined}, ` +
     `${counts.deleted} deleted`;
   return counts.pending > 0 ? `${line}, ${counts.pending} pending` : line;
 };
@@ -44,7 +50,8 @@ const countRows = (rows: ChatUploadDisposition[]): UploadDispositionCounts => {
 
 const countsKeyOf = (counts: UploadDispositionCounts | undefined): string => {
   if (!counts) return "";
-  return `${counts.pending}/${counts.kept}/${counts.quarantined}/${counts.deleted}/${counts.total}`;
+  return `${counts.pending}/${counts.kept}/${counts.flagged}/${counts.quarantined}/` +
+    `${counts.deleted}/${counts.total}`;
 };
 
 export const UploadBin = ({ overseer, counts }: UploadBinProps) => {
@@ -54,8 +61,8 @@ export const UploadBin = ({ overseer, counts }: UploadBinProps) => {
   const toasts = useKumoToastManager();
   const toastsRef = useRef(toasts);
   toastsRef.current = toasts;
-  // Which quarantined rows have already told the owner where they are. A new match is announced
-  // once (non-modal), and the row stays in the bin as the durable receipt.
+  // Which flagged rows have already told the owner where they are. A new match is announced once
+  // (non-modal), and the row stays in the bin as the durable receipt.
   const announced = useRef(new Set<string>());
 
   const load = useCallback(async () => {
@@ -64,13 +71,13 @@ export const UploadBin = ({ overseer, counts }: UploadBinProps) => {
       setRows(list);
       setError(null);
       for (const row of list) {
-        if (row.disposition !== "quarantined" || announced.current.has(row.id)) continue;
+        if (row.disposition !== "flagged" || announced.current.has(row.id)) continue;
         announced.current.add(row.id);
         const pattern = row.secretMatch ? ` (matched ${row.secretMatch.patternClass})` : "";
         toastsRef.current.add({
-          title: "Upload quarantined — kept, not deleted",
-          description: `${fileLabel(row)} is quarantined at ${row.location}${pattern}. ` +
-            `Path: ${row.path}.`,
+          title: "Upload flagged — kept, not deleted",
+          description: `${fileLabel(row)} is flagged at ${row.location}${pattern}. ` +
+            `Path: ${row.path}. It is kept and still readable.`,
           variant: "warning",
         });
       }
@@ -93,13 +100,16 @@ export const UploadBin = ({ overseer, counts }: UploadBinProps) => {
         render={
           <button
             type="button"
-            aria-label={`Uploads: ${effective.total}, ${effective.quarantined} quarantined`}
+            aria-label={
+              `Uploads: ${effective.total}, ${effective.flagged} flagged, ` +
+              `${effective.quarantined} quarantined`
+            }
             title="Uploads and what became of them"
             className="relative inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-kumo-subtle transition-colors duration-150 hover:bg-kumo-tint hover:text-kumo-default focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kumo-contrast active:scale-[0.96]"
           >
             <Archive size={16} aria-hidden="true" />
             <span className="text-[12px] leading-4 font-medium tabular-nums">{effective.total}</span>
-            {effective.quarantined > 0 && (
+            {(effective.flagged > 0 || effective.quarantined > 0) && (
               <span
                 aria-hidden="true"
                 className="absolute top-1 right-0.5 h-1.5 w-1.5 rounded-full bg-kumo-warning"
@@ -139,11 +149,18 @@ export const UploadBin = ({ overseer, counts }: UploadBinProps) => {
                   <dt>Path</dt>
                   <dd className="break-all">{row.path}</dd>
                 </dl>
-                {row.disposition === "quarantined" && (
+                {row.disposition === "flagged" && (
                   <p className="mt-1 text-kumo-warning">
-                    Quarantined
+                    Flagged
                     {row.secretMatch ? ` (matched ${row.secretMatch.patternClass})` : ""}: kept
-                    at {row.location}; not deleted.
+                    at {row.location}; still readable; not deleted.
+                  </p>
+                )}
+                {row.disposition === "quarantined" && (
+                  <p className="mt-1 text-kumo-danger">
+                    Quarantined
+                    {row.secretMatch ? ` (matched ${row.secretMatch.patternClass})` : ""}: moved,
+                    read restricted; not deleted.
                   </p>
                 )}
               </li>

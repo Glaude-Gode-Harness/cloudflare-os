@@ -1606,7 +1606,7 @@ ${EXECUTE_CODE_SELF_PARAM}
 `.trim();
 
 let PUBLISH_ARTIFACT_TOOL_DESCRIPTION = `
-Publish a text artifact into the workspace storage under an id + digest, so a user or another agent can consume it by reference. \`path\` names it; \`content\` is its UTF-8 text; \`mimeType\` is optional. Returns the artifact id, digest and the \`workspace://artifact/<id>\` reference to put in a chat message. A consumer resolves that reference by id (never by a URL, a clone, a terminal or a token). A secrets pattern in the content is quarantined and recorded by pattern class only; the artifact is kept, never deleted.
+Publish a text artifact into the workspace storage under an id + digest, so a user or another agent can consume it by reference. \`path\` names it; \`content\` is its UTF-8 text; \`mimeType\` is optional. Returns the artifact id, digest and the \`workspace://artifact/<id>\` reference to put in a chat message. A consumer resolves that reference by id (never by a URL, a clone, a terminal or a token). A secrets pattern in the content is flagged and recorded by pattern class only; the artifact is kept and still readable, never deleted.
 `.trim();
 
 let CLONE_ARTIFACT_TOOL_DESCRIPTION = `

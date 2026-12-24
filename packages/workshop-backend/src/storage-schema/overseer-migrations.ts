@@ -29,7 +29,7 @@ import type { UserDurableObject } from "../user";
  * new workspace is born at (so it has nothing to migrate). The migrations themselves name
  * their versions literally, since each one's source and target are fixed for good.
  */
-export const OVERSEER_STORAGE_VERSION = 14;
+export const OVERSEER_STORAGE_VERSION = 15;
 
 /**
  * The most chat messages that migrateToBlueprintUpstreams() reads, over all of a workspace's
@@ -610,5 +610,32 @@ export function migrateToWorkspaceArtifacts(host: OverseerMigrationHost): void {
   host.storage.version.put(14);
   host.logger.info("enabled workspace artifacts", {
     event: "storage.migration.workspace-artifacts.completed",
+  });
+}
+
+/**
+ * Version 14 -> 15: the owner's decision distinguishes `flagged` (identified, still readable,
+ * owner notified) from `quarantined` (moved, read restricted). The v0.1 code emitted `quarantined`
+ * for a secrets match, which was always the flag state, so every stored `quarantined` row in both
+ * `uploadDispositions` and `workspaceArtifacts` becomes `flagged`. Nothing else about a row
+ * changes; no row is deleted.
+ */
+export function migrateQuarantinedToFlagged(host: OverseerMigrationHost): void {
+  if (host.storage.version.get() !== 14) return;
+  host.ctx.storage.transactionSync(() => {
+    for (let record of Array.from(host.storage.uploadDispositions.list())) {
+      if (record.disposition === "quarantined") {
+        host.storage.uploadDispositions.put({ ...record, disposition: "flagged" });
+      }
+    }
+    for (let record of Array.from(host.storage.workspaceArtifacts.list())) {
+      if (record.disposition === "quarantined") {
+        host.storage.workspaceArtifacts.put({ ...record, disposition: "flagged" });
+      }
+    }
+    host.storage.version.put(15);
+  });
+  host.logger.info("renamed the old v0.1 quarantine disposition to flagged", {
+    event: "storage.migration.flagged-disposition.completed",
   });
 }

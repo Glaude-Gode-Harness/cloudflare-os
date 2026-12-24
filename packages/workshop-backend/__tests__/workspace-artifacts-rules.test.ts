@@ -178,14 +178,14 @@ describe("the artifact row", () => {
     });
   });
 
-  it("quarantines a secrets match with the pattern class, never the value", () => {
+  it("flags a secrets match with the pattern class, never the value", () => {
     const row = buildArtifactRecord({
       artifactId: "art-2", path: ".env.local", mimeType: "text/plain",
       oid: "d".repeat(40), size: 10, producer: { kind: "user", id: "owner@example.com" },
       author: OWNER, secretPatternClass: "dotenv-secret-assignment",
     });
     expect(row).toMatchObject({
-      classification: "credential-match", disposition: "quarantined",
+      classification: "credential-match", disposition: "flagged",
       secretMatch: { patternClass: "dotenv-secret-assignment" },
     });
     expect(row.disposedBy).toEqual(OWNER);
@@ -220,7 +220,7 @@ describe("the unified lookup and counts", () => {
 
   it("counts the unified ledger with the disposition invariant", () => {
     expect(countWorkspaceArtifacts([upload, artifact])).toEqual({
-      pending: 0, kept: 2, quarantined: 0, deleted: 0, total: 2,
+      pending: 0, kept: 2, flagged: 0, quarantined: 0, deleted: 0, total: 2,
     });
   });
 });

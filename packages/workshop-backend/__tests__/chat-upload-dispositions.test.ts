@@ -1,13 +1,23 @@
 // The upload disclosure (User-Upload-Disclosure-Disposition.md, v0.1): a row per upload written at
-// ingest, updated in place at disposition, its invariant, and the secrets quarantine that keeps
-// the file and records only the path, the digest and the pattern class.
+// ingest, updated in place at disposition, its invariant, and the secrets flag that keeps the
+// file and records only the path, the digest and the pattern class. A secrets match is `flagged`
+// (identified, still readable, owner notified); `quarantined` (moved, read restricted) is in the
+// enum as the separate future state and is renamed from the old v0.1 rows by the migration.
 
 import { describe, expect, it } from "vitest";
 import { env, RpcStub as NativeRpcStub } from "cloudflare:workers";
 import { abortAllDurableObjects, runInDurableObject } from "cloudflare:test";
-import type { AiChatAuthorInfo, ChatUploadDisposition, Overseer } from "@gadgets/workshop-shared/api";
+import type {
+  AiChatAuthorInfo, ChatUploadDisposition, Overseer, WorkspaceArtifact,
+} from "@gadgets/workshop-shared/api";
 import type { OverseerDurableObject } from "../src/overseer.js";
 import { countUploadDispositions } from "../src/chat-upload-dispositions";
+import { makeOverseerStorage } from "../src/storage-schema/overseer-storage";
+import {
+  migrateQuarantinedToFlagged, type OverseerMigrationHost,
+} from "../src/storage-schema/overseer-migrations";
+import { createWorkshopLogger } from "../src/observability";
+import { makeMockStorage } from "./mock-storage.js";
 
 declare module "cloudflare:workers" {
   interface ProvidedEnv {
@@ -135,7 +145,7 @@ describe("the upload disposition row", () => {
       expect(rows[0].disposedAt).toBeDefined();
       expect(rows[0].reason).toContain("Chat deleted");
       expect(countUploadDispositions(rows)).toEqual({
-        pending: 0, kept: 0, quarantined: 0, deleted: 1, total: 1,
+        pending: 0, kept: 0, flagged: 0, quarantined: 0, deleted: 1, total: 1,
       });
     }));
 
@@ -186,7 +196,7 @@ describe("the upload disposition row", () => {
 });
 
 describe("the upload disposition invariant", () => {
-  it("kept + quarantined + deleted + pending == total uploads across every disposition", () =>
+  it("kept + flagged + quarantined + deleted + pending == total uploads across every disposition", () =>
     withWorkspace(async ({ impl, client }) => {
       // pending: uploaded, never attached.
       await client.uploadBlob(text("pending\n"), {
@@ -200,7 +210,7 @@ describe("the upload disposition invariant", () => {
       await client.newChat("Read this", null, "auto", {
         attachments: [{ oid: keptOid, mimeType: "text/plain", name: "kept.txt", uploadId: keptId }],
       });
-      // quarantined: attached, matched a secrets pattern, kept.
+      // flagged: attached, matched a secrets pattern, kept and still readable.
       const secretId = crypto.randomUUID();
       const secretBytes = text("DATABASE_PASSWORD=correct-horse-battery-staple\n");
       const secretOid = await client.uploadBlob(secretBytes, {
@@ -211,7 +221,7 @@ describe("the upload disposition invariant", () => {
           oid: secretOid, mimeType: "text/plain", name: ".env.local", uploadId: secretId,
         }],
       });
-      // The quarantined file is still there, byte for byte: never deleted.
+      // The flagged file is still there, byte for byte: never deleted.
       expect(await impl.getChatAttachmentData(secretChat, secretId)).toEqual(secretBytes);
       // deleted: attached, then its chat was deleted.
       const deletedId = crypto.randomUUID();
@@ -225,20 +235,62 @@ describe("the upload disposition invariant", () => {
 
       const rows = rowsOf(impl);
       const counts = countUploadDispositions(rows);
-      expect(counts).toEqual({ pending: 1, kept: 1, quarantined: 1, deleted: 1, total: 4 });
-      expect(counts.kept + counts.quarantined + counts.deleted + counts.pending)
+      expect(counts).toEqual({
+        pending: 1, kept: 1, flagged: 1, quarantined: 0, deleted: 1, total: 4,
+      });
+      expect(counts.kept + counts.flagged + counts.quarantined + counts.deleted + counts.pending)
         .toBe(counts.total);
       const metadata = await client.getMetadata();
       expect(metadata.uploads).toEqual(counts);
       expect(await client.listUploadDispositions()).toHaveLength(counts.total);
-      // Every row is in exactly one of the four dispositions.
+      // Every row is in exactly one of the dispositions this test created.
       expect(new Set(rows.map((row) => row.disposition)))
-        .toEqual(new Set(["pending", "kept", "quarantined", "deleted"]));
+        .toEqual(new Set(["pending", "kept", "flagged", "deleted"]));
     }));
+
+  it("renames the old v0.1 quarantined rows to flagged in both ledger collections", () => {
+    const mock = makeMockStorage();
+    const storage = makeOverseerStorage(mock);
+    const base = {
+      path: "secret.txt",
+      digest: "a".repeat(40),
+      size: 1,
+      mimeType: "text/plain",
+      uploadedAt: "2026-12-24T00:00:00.000Z",
+      uploader: OWNER,
+      classification: "credential-match" as const,
+      location: "d1:record" as const,
+    };
+    storage.uploadDispositions.put({
+      id: "upload:u1", ...base, disposition: "quarantined",
+      secretMatch: { patternClass: "dotenv-secret-assignment" },
+    });
+    storage.uploadDispositions.put({ id: "upload:u2", ...base, disposition: "kept" });
+    const artifact: WorkspaceArtifact = {
+      id: "artifact:a1", ...base, disposition: "quarantined", kind: "artifact",
+      producer: { kind: "agent", id: "model-x" }, secretMatch: { patternClass: "private-key" },
+    };
+    storage.workspaceArtifacts.put(artifact);
+    storage.version.put(14);
+    migrateQuarantinedToFlagged({
+      storage, ctx: { storage: mock }, logger: createWorkshopLogger("test.flagged"),
+    } as unknown as OverseerMigrationHost);
+    expect(storage.version.get()).toBe(15);
+    expect(storage.uploadDispositions.get("upload:u1")?.disposition).toBe("flagged");
+    expect(storage.uploadDispositions.get("upload:u1")?.secretMatch)
+      .toEqual({ patternClass: "dotenv-secret-assignment" });
+    expect(storage.uploadDispositions.get("upload:u2")?.disposition).toBe("kept");
+    expect(storage.workspaceArtifacts.get("artifact:a1")?.disposition).toBe("flagged");
+    // A second run at the new version changes nothing.
+    migrateQuarantinedToFlagged({
+      storage, ctx: { storage: mock }, logger: createWorkshopLogger("test.flagged"),
+    } as unknown as OverseerMigrationHost);
+    expect(storage.workspaceArtifacts.get("artifact:a1")?.disposition).toBe("flagged");
+  });
 });
 
-describe("the secrets quarantine", () => {
-  it("quarantines at ingest, records path, digest and pattern class, never the value", () =>
+describe("the secrets flag", () => {
+  it("flags at ingest, records path, digest and pattern class, never the value", () =>
     withWorkspace(async ({ impl, client }) => {
       const uploadId = crypto.randomUUID();
       const secretValue = "correct-horse-battery-staple";
@@ -254,7 +306,7 @@ describe("the secrets quarantine", () => {
         path: ".env.local",
         digest: oid,
         classification: "credential-match",
-        disposition: "quarantined",
+        disposition: "flagged",
         location: "d1:record",
         secretMatch: { patternClass: "dotenv-secret-assignment" },
         disposedBy: OWNER,
@@ -267,7 +319,7 @@ describe("the secrets quarantine", () => {
       expect(impl.gitCache.readBlob(oid)).toEqual(bytes);
     }));
 
-  it("stays quarantined and kept (never deleted) when attached to a chat", () =>
+  it("stays flagged and kept, still readable (never deleted), when attached to a chat", () =>
     withWorkspace(async ({ impl, client }) => {
       const uploadId = crypto.randomUUID();
       const secretValue = "sk-proj-abcdefghijklmnopqrstuvwxyz012345";
@@ -284,14 +336,14 @@ describe("the secrets quarantine", () => {
         chatId,
         path: "keys.txt",
         classification: "credential-match",
-        disposition: "quarantined",
+        disposition: "flagged",
         secretMatch: { patternClass: "openai-anthropic-key" },
       });
       expect(JSON.stringify(rows[0])).not.toContain(secretValue);
       expect(countUploadDispositions(rows)).toEqual({
-        pending: 0, kept: 0, quarantined: 1, deleted: 0, total: 1,
+        pending: 0, kept: 0, flagged: 1, quarantined: 0, deleted: 0, total: 1,
       });
-      // Kept: the chat can still read the quarantined upload's bytes.
+      // Kept: the chat can still read the flagged upload's bytes.
       expect(await impl.getChatAttachmentData(chatId, uploadId)).toEqual(bytes);
     }));
 
@@ -306,7 +358,7 @@ describe("the secrets quarantine", () => {
       expect(rows).toHaveLength(1);
       expect(rows[0]).toMatchObject({
         classification: "credential-match",
-        disposition: "quarantined",
+        disposition: "flagged",
         secretMatch: { patternClass: "private-key" },
         location: "d1:record",
       });

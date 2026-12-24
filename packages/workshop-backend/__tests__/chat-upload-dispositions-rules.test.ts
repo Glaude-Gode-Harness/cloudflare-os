@@ -7,6 +7,7 @@ import {
   classifyUpload,
   countUploadDispositions,
   scanUploadText,
+  uploadDispositionSummary,
   UploadSecretScanner,
 } from "../src/chat-upload-dispositions";
 
@@ -74,14 +75,33 @@ describe("upload disposition counts", () => {
   it("counts every disposition and asserts the invariant", () => {
     const counts = countUploadDispositions([
       row("1", "pending"), row("2", "kept"), row("3", "kept"),
-      row("4", "quarantined"), row("5", "deleted"),
+      row("4", "flagged"), row("5", "quarantined"), row("6", "deleted"),
     ]);
-    expect(counts).toEqual({ pending: 1, kept: 2, quarantined: 1, deleted: 1, total: 5 });
-    expect(counts.kept + counts.quarantined + counts.deleted + counts.pending).toBe(counts.total);
+    expect(counts).toEqual({
+      pending: 1, kept: 2, flagged: 1, quarantined: 1, deleted: 1, total: 6,
+    });
+    expect(counts.kept + counts.flagged + counts.quarantined + counts.deleted + counts.pending)
+      .toBe(counts.total);
+  });
+
+  it("keeps flagged and quarantined as separate counts", () => {
+    const counts = countUploadDispositions([row("1", "flagged"), row("2", "quarantined")]);
+    expect(counts.flagged).toBe(1);
+    expect(counts.quarantined).toBe(1);
+    expect(counts.total).toBe(2);
   });
 
   it("refuses an unknown disposition rather than undercounting it", () => {
     const unknown = { ...row("1", "kept"), disposition: "vanished" } as unknown as ChatUploadDisposition;
     expect(() => countUploadDispositions([unknown])).toThrow(/unknown disposition/i);
+  });
+
+  it("summarizes flagged always and quarantined only when present", () => {
+    expect(uploadDispositionSummary({
+      pending: 0, kept: 3, flagged: 1, quarantined: 0, deleted: 0, total: 4,
+    })).toBe("3 files kept, 1 flagged, 0 deleted");
+    expect(uploadDispositionSummary({
+      pending: 0, kept: 3, flagged: 1, quarantined: 2, deleted: 0, total: 6,
+    })).toBe("3 files kept, 1 flagged, 2 quarantined, 0 deleted");
   });
 });

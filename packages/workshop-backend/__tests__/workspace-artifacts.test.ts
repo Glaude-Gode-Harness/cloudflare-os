@@ -105,11 +105,15 @@ describe("the artifact shared object", () => {
       const listed = await client.listWorkspaceArtifacts();
       expect(listed.map(row => row.id)).toContain(published.artifact.id);
       const metadata = await client.getMetadata();
-      expect(metadata.artifacts).toEqual({ pending: 0, kept: 1, quarantined: 0, deleted: 0, total: 1 });
-      expect(metadata.uploads).toEqual({ pending: 0, kept: 0, quarantined: 0, deleted: 0, total: 0 });
+      expect(metadata.artifacts).toEqual({
+        pending: 0, kept: 1, flagged: 0, quarantined: 0, deleted: 0, total: 1,
+      });
+      expect(metadata.uploads).toEqual({
+        pending: 0, kept: 0, flagged: 0, quarantined: 0, deleted: 0, total: 0,
+      });
     }));
 
-  it("quarantines a published secrets match without the value and without deleting it", () =>
+  it("flags a published secrets match without the value and without deleting it", () =>
     withWorkspace(async ({ impl, client }) => {
       const secret = "correct-horse-battery-staple";
       const content = text(`DATABASE_PASSWORD=${secret}\n`);
@@ -117,7 +121,7 @@ describe("the artifact shared object", () => {
         path: ".env.local", mimeType: "text/plain", content,
       });
       expect(published.artifact).toMatchObject({
-        classification: "credential-match", disposition: "quarantined",
+        classification: "credential-match", disposition: "flagged",
         secretMatch: { patternClass: "dotenv-secret-assignment" },
       });
       expect(JSON.stringify(published)).not.toContain(secret);

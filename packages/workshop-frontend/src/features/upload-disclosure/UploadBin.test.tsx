@@ -55,7 +55,7 @@ const keptRow: ChatUploadDisposition = {
   disposition: "kept",
 };
 
-const quarantinedRow: ChatUploadDisposition = {
+const flaggedRow: ChatUploadDisposition = {
   ...baseRow,
   id: "upload:22222222-2222-4222-8222-222222222222",
   chatId: 1,
@@ -63,13 +63,29 @@ const quarantinedRow: ChatUploadDisposition = {
   path: ".env.local",
   digest: "b".repeat(40),
   classification: "credential-match",
-  disposition: "quarantined",
+  disposition: "flagged",
   secretMatch: { patternClass: "dotenv-secret-assignment" },
-  reason: "Matched secrets pattern class dotenv-secret-assignment; the upload was kept, not deleted.",
+  reason: "Matched secrets pattern class dotenv-secret-assignment; the upload was flagged, kept " +
+    "and still readable, not deleted.",
+};
+
+const quarantinedRow: ChatUploadDisposition = {
+  ...baseRow,
+  id: "upload:44444444-4444-4444-8444-444444444444",
+  chatId: 1,
+  name: ".env.production",
+  path: ".env.production",
+  digest: "c".repeat(40),
+  classification: "credential-match",
+  disposition: "quarantined",
+  secretMatch: { patternClass: "private-key" },
+  reason: "Moved and read restricted.",
 };
 
 const countsOf = (rows: ChatUploadDisposition[]): UploadDispositionCounts => {
-  const counts: UploadDispositionCounts = { pending: 0, kept: 0, quarantined: 0, deleted: 0, total: 0 };
+  const counts: UploadDispositionCounts = {
+    pending: 0, kept: 0, flagged: 0, quarantined: 0, deleted: 0, total: 0,
+  };
   for (const row of rows) {
     counts.total++;
     counts[row.disposition]++;
@@ -106,48 +122,63 @@ const buttonText = (container: HTMLElement) =>
 
 describe("UploadBin", () => {
   it("shows a live count and lists file, classification, disposition and location on click", async () => {
-    const { container, listUploadDispositions } = await render([keptRow, quarantinedRow]);
+    const { container, listUploadDispositions } = await render([keptRow, flaggedRow, quarantinedRow]);
     expect(listUploadDispositions).toHaveBeenCalled();
-    expect(buttonText(container)).toEqual(["Uploads: 2, 1 quarantined"]);
-    expect(container.textContent).toContain("2");
+    // Flagged and quarantined are different states and both are counted.
+    expect(buttonText(container)).toEqual(["Uploads: 3, 1 flagged, 1 quarantined"]);
+    expect(container.textContent).toContain("3");
 
     // The summary line and the one-click list's rows.
-    expect(container.textContent).toContain("1 files kept, 1 quarantined, 0 deleted");
+    expect(container.textContent).toContain("1 files kept, 1 flagged, 1 quarantined, 0 deleted");
     expect(container.textContent).toContain("notes.txt");
     expect(container.textContent).toContain("document");
     expect(container.textContent).toContain("kept");
     expect(container.textContent).toContain("d1:record");
     expect(container.textContent).toContain(".env.local");
     expect(container.textContent).toContain("credential-match");
+    expect(container.textContent).toContain("flagged");
+    expect(container.textContent).toContain(".env.production");
     expect(container.textContent).toContain("quarantined");
+    // Flagged is still readable; quarantined is read restricted.
+    expect(container.textContent).toContain("still readable");
+    expect(container.textContent).toContain("read restricted");
   });
 
-  it("offers no delete option, and tells the owner where a quarantined file is", async () => {
-    const { container } = await render([quarantinedRow]);
+  it("offers no delete option, and tells the owner where a flagged file is", async () => {
+    const { container } = await render([flaggedRow]);
     // Only the bin's own trigger is a button: there is no delete control in the option set.
     const buttons = [...container.querySelectorAll("button")];
     expect(buttons).toHaveLength(1);
-    expect(buttons[0].getAttribute("aria-label")).toBe("Uploads: 1, 1 quarantined");
+    expect(buttons[0].getAttribute("aria-label")).toBe("Uploads: 1, 1 flagged, 0 quarantined");
     expect(container.textContent).not.toMatch(/delete immediately/i);
-    // The quarantine notice names the location and the pattern class, and says it was not deleted.
+    // The flag notice names the location and the pattern class, and says it was not deleted.
     expect(container.textContent).toContain("kept at d1:record");
     expect(container.textContent).toContain("dotenv-secret-assignment");
+    expect(container.textContent).toContain("still readable");
     expect(container.textContent).toContain("not deleted");
     // The owner is notified of the location, not the value.
     expect(mocks.addToast).toHaveBeenCalledTimes(1);
     const toast = mocks.addToast.mock.calls[0][0] as { title: string; description: string };
-    expect(toast.title).toBe("Upload quarantined — kept, not deleted");
+    expect(toast.title).toBe("Upload flagged — kept, not deleted");
     expect(toast.description).toContain(".env.local");
     expect(toast.description).toContain("d1:record");
     expect(toast.description).toContain("dotenv-secret-assignment");
+    expect(toast.description).toContain("still readable");
+  });
+
+  it("omits the quarantined count from the summary when none are quarantined", async () => {
+    const { container } = await render([keptRow, flaggedRow]);
+    expect(buttonText(container)).toEqual(["Uploads: 2, 1 flagged, 0 quarantined"]);
+    expect(container.textContent).toContain("1 files kept, 1 flagged, 0 deleted");
+    expect(container.textContent).not.toContain("0 quarantined");
   });
 
   it("updates its count and list when the workspace's upload counts change", async () => {
     const { container, overseer } = await render([keptRow]);
-    expect(buttonText(container)).toEqual(["Uploads: 1, 0 quarantined"]);
+    expect(buttonText(container)).toEqual(["Uploads: 1, 0 flagged, 0 quarantined"]);
 
     const deletedRow: ChatUploadDisposition = {
-      ...quarantinedRow,
+      ...flaggedRow,
       id: "upload:33333333-3333-4333-8333-333333333333",
       name: "old.txt",
       path: "old.txt",
@@ -163,13 +194,13 @@ describe("UploadBin", () => {
       root!.render(
         <UploadBin
           overseer={overseer}
-          counts={{ pending: 0, kept: 1, quarantined: 0, deleted: 1, total: 2 }}
+          counts={{ pending: 0, kept: 1, flagged: 0, quarantined: 0, deleted: 1, total: 2 }}
         />,
       );
     });
     await act(async () => Promise.resolve());
-    expect(buttonText(container)).toEqual(["Uploads: 2, 0 quarantined"]);
-    expect(container.textContent).toContain("1 files kept, 0 quarantined, 1 deleted");
+    expect(buttonText(container)).toEqual(["Uploads: 2, 0 flagged, 0 quarantined"]);
+    expect(container.textContent).toContain("1 files kept, 0 flagged, 1 deleted");
     expect(container.textContent).toContain("old.txt");
   });
 });

@@ -137,6 +137,20 @@ export const WorkspaceArtifactCard = ({
         <dt>Location</dt>
         <dd className="break-all">{artifact.location}</dd>
       </dl>
+      {artifact.disposition === "flagged" && (
+        <p className="mt-1 text-kumo-warning">
+          Flagged
+          {artifact.secretMatch ? ` (matched ${artifact.secretMatch.patternClass})` : ""}: kept and
+          still readable; not deleted.
+        </p>
+      )}
+      {artifact.disposition === "quarantined" && (
+        <p className="mt-1 text-kumo-danger">
+          Quarantined
+          {artifact.secretMatch ? ` (matched ${artifact.secretMatch.patternClass})` : ""}: moved,
+          read restricted.
+        </p>
+      )}
       {preview !== null && (
         <pre className="mt-2 max-h-60 overflow-auto whitespace-pre-wrap break-words text-[11px]">
           {preview}

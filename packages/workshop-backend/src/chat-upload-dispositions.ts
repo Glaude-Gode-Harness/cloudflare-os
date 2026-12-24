@@ -159,8 +159,9 @@ export function uploadShouldScanForSecrets(classification: UploadClassification)
 
 /**
  * The row written when an upload's bytes land (Overseer.uploadBlob). A secrets match is recorded
- * at once: classification `credential-match`, disposition `quarantined`, with the pattern class
- * and the location, never the value. Otherwise the row is `pending` until the file is attached.
+ * at once: classification `credential-match`, disposition `flagged` (identified, still readable,
+ * owner notified of its location), with the pattern class and the location, never the value.
+ * Otherwise the row is `pending` until the file is attached.
  */
 export function buildUploadIngestRecord(input: {
   uploadId: string;
@@ -190,11 +191,11 @@ export function buildUploadIngestRecord(input: {
     uploadedAt,
     uploader: input.uploader,
     classification,
-    disposition: input.secretPatternClass !== undefined ? "quarantined" : "pending",
+    disposition: input.secretPatternClass !== undefined ? "flagged" : "pending",
     ...(input.secretPatternClass !== undefined ? {
       disposedAt: now,
       disposedBy: input.uploader,
-      reason: quarantineReason(input.secretPatternClass),
+      reason: flagReason(input.secretPatternClass),
       secretMatch: { patternClass: input.secretPatternClass },
     } : {}),
     location: UPLOAD_LOCATION,
@@ -203,9 +204,10 @@ export function buildUploadIngestRecord(input: {
 
 /**
  * The same row, updated when the upload is attached to a chat message (the disposition event):
- * `kept`, or `quarantined` when the content matched a secrets pattern. A file already quarantined
- * stays quarantined. The row is found by its upload id (adopted for a handle without one), so
- * this is an in-place update, not a second row.
+ * `kept`, or `flagged` when the content matched a secrets pattern. A file already flagged stays
+ * flagged; a file already quarantined (moved, read restricted) stays quarantined. The row is found
+ * by its upload id (adopted for a handle without one), so this is an in-place update, not a
+ * second row.
  */
 export function buildUploadAttachedRecord(input: {
   existing?: ChatUploadDisposition;
@@ -227,7 +229,8 @@ export function buildUploadAttachedRecord(input: {
   const secretPatternClass = input.secretPatternClass ?? existing?.secretMatch?.patternClass;
   const classification = classifyUpload({ name, mimeType }, secretPatternClass);
   const now = (input.now ?? new Date()).toISOString();
-  const quarantined = secretPatternClass !== undefined;
+  const flagged = secretPatternClass !== undefined;
+  const quarantined = existing?.disposition === "quarantined";
   const oid = input.oid ?? existing?.oid;
   return {
     id: uploadDispositionKey(input.uploadId),
@@ -241,11 +244,11 @@ export function buildUploadAttachedRecord(input: {
     uploadedAt: existing?.uploadedAt ?? now,
     uploader: existing?.uploader ?? input.uploader,
     classification,
-    disposition: quarantined ? "quarantined" : "kept",
+    disposition: quarantined ? "quarantined" : flagged ? "flagged" : "kept",
     disposedAt: now,
     disposedBy: input.uploader,
-    reason: quarantined ? (existing?.reason ?? quarantineReason(secretPatternClass)) : undefined,
-    ...(quarantined ? { secretMatch: { patternClass: secretPatternClass } } : {}),
+    reason: flagged ? (existing?.reason ?? flagReason(secretPatternClass)) : undefined,
+    ...(flagged ? { secretMatch: { patternClass: secretPatternClass } } : {}),
     location: existing?.location ?? UPLOAD_LOCATION,
   };
 }
@@ -265,29 +268,31 @@ export function buildUploadDeletedRecord(
   };
 }
 
-function quarantineReason(patternClass: UploadSecretPatternClass): string {
-  return `Matched secrets pattern class ${patternClass}; the upload was kept, not deleted.`;
+function flagReason(patternClass: UploadSecretPatternClass): string {
+  return `Matched secrets pattern class ${patternClass}; the upload was flagged, kept and still ` +
+    `readable, not deleted.`;
 }
 
 // =======================================================================================
 // Counts and the invariant
 
 /**
- * Count the rows by disposition and assert the invariant `kept + quarantined + deleted + pending
- * == total uploads`. Every row has exactly one disposition; an unknown stored value, or a count
- * that somehow fails to add up, throws rather than reporting a number that hides a file.
+ * Count the rows by disposition and assert the invariant `kept + flagged + quarantined + deleted
+ * + pending == total uploads`. Every row has exactly one disposition; an unknown stored value, or
+ * a count that somehow fails to add up, throws rather than reporting a number that hides a file.
  */
 export function countUploadDispositions(
   records: Iterable<ChatUploadDisposition>,
 ): UploadDispositionCounts {
   const counts: UploadDispositionCounts = {
-    pending: 0, kept: 0, quarantined: 0, deleted: 0, total: 0,
+    pending: 0, kept: 0, flagged: 0, quarantined: 0, deleted: 0, total: 0,
   };
   for (const record of records) {
     counts.total++;
     switch (record.disposition) {
       case "pending": counts.pending++; break;
       case "kept": counts.kept++; break;
+      case "flagged": counts.flagged++; break;
       case "quarantined": counts.quarantined++; break;
       case "deleted": counts.deleted++; break;
       default:
@@ -296,7 +301,8 @@ export function countUploadDispositions(
           `${String((record as { disposition: unknown }).disposition)}.`);
     }
   }
-  const accounted = counts.pending + counts.kept + counts.quarantined + counts.deleted;
+  const accounted = counts.pending + counts.kept + counts.flagged + counts.quarantined +
+    counts.deleted;
   if (accounted !== counts.total) {
     throw new Error(
       `Upload disposition invariant failed: ${accounted} accounted for out of ${counts.total}.`);
@@ -304,9 +310,14 @@ export function countUploadDispositions(
   return counts;
 }
 
-/** The one-line summary: "3 files kept, 1 quarantined, 0 deleted" (plus pending when any). */
+/**
+ * The one-line summary: "3 files kept, 1 flagged, 0 deleted" (plus ", N quarantined" when any are
+ * quarantined, and ", N pending" when any are pending). `flagged` means identified, still
+ * readable, owner notified; `quarantined` means moved, read restricted.
+ */
 export function uploadDispositionSummary(counts: UploadDispositionCounts): string {
-  const line = `${counts.kept} files kept, ${counts.quarantined} quarantined, ` +
+  const quarantined = counts.quarantined > 0 ? `, ${counts.quarantined} quarantined` : "";
+  const line = `${counts.kept} files kept, ${counts.flagged} flagged${quarantined}, ` +
     `${counts.deleted} deleted`;
   return counts.pending > 0 ? `${line}, ${counts.pending} pending` : line;
 }

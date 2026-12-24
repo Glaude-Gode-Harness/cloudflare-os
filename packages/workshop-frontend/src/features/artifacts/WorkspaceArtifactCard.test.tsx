@@ -45,11 +45,13 @@ afterEach(async () => {
 const render = async (
   overrides: Partial<{ artifact: WorkspaceArtifact | undefined; onSendToAgent: (ref: string) => void }> = {},
 ) => {
-  const resolveArtifact = vi.fn(async () => "artifact" in overrides ? overrides.artifact : artifact);
-  const readArtifact = vi.fn(async () => ({
-    artifact: "artifact" in overrides ? overrides.artifact! : artifact,
-    content: new TextEncoder().encode("hello artifact\n"),
-  }));
+  const resolveArtifact = vi.fn<(ref: string) => Promise<WorkspaceArtifact | undefined>>(
+    async () => "artifact" in overrides ? overrides.artifact : artifact);
+  const readArtifact = vi.fn<(ref: string) => Promise<{ artifact: WorkspaceArtifact; content: Uint8Array }>>(
+    async () => ({
+      artifact: "artifact" in overrides ? overrides.artifact! : artifact,
+      content: new TextEncoder().encode("hello artifact\n"),
+    }));
   const ov = { resolveArtifact, readArtifact } as unknown as RpcStub<Overseer>;
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
@@ -72,7 +74,9 @@ const buttonByText = (container: HTMLElement, text: string): HTMLButtonElement |
 
 describe("WorkspaceArtifactCard", () => {
   it("resolves the reference by id and shows producer, digest, disposition and location", async () => {
-    const { container, resolveArtifact } = await render({ onSendToAgent: vi.fn() });
+    const { container, resolveArtifact } = await render({
+      onSendToAgent: vi.fn<(value: string) => void>(),
+    });
     expect(resolveArtifact).toHaveBeenCalledWith(reference);
     expect(container.textContent).toContain("notes.md");
     expect(container.textContent).toContain("Model X");
@@ -107,5 +111,35 @@ describe("WorkspaceArtifactCard", () => {
   it("shows a clear state when the artifact no longer resolves", async () => {
     const { container } = await render({ artifact: undefined });
     expect(container.textContent).toContain("no longer in the workspace");
+  });
+
+  it("says a flagged artifact is still readable and not deleted", async () => {
+    const flagged: WorkspaceArtifact = {
+      ...artifact,
+      disposition: "flagged",
+      classification: "credential-match",
+      secretMatch: { patternClass: "dotenv-secret-assignment" },
+    };
+    const { container } = await render({ artifact: flagged });
+    expect(container.textContent).toContain("flagged");
+    expect(container.textContent).toContain("Flagged (matched dotenv-secret-assignment)");
+    expect(container.textContent).toContain("still readable");
+    expect(container.textContent).toContain("not deleted");
+    // No delete control: the card's only actions are Open and Send to agent.
+    expect([...container.querySelectorAll("button")].map(button => button.textContent))
+      .toEqual(expect.arrayContaining(["Open"]));
+    expect(container.querySelectorAll("button")).toHaveLength(1);
+  });
+
+  it("says a quarantined artifact is read restricted", async () => {
+    const quarantined: WorkspaceArtifact = {
+      ...artifact,
+      disposition: "quarantined",
+      classification: "credential-match",
+      secretMatch: { patternClass: "private-key" },
+    };
+    const { container } = await render({ artifact: quarantined });
+    expect(container.textContent).toContain("quarantined");
+    expect(container.textContent).toContain("read restricted");
   });
 });

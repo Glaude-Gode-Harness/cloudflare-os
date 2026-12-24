@@ -69,6 +69,7 @@ import {
   migrateToGitStorage,
   migrateToHeldStaging, migrateToMultiGadget, migrateToRejectedOrphans, migrateToSpawnerBindings,
   migrateToUploadDispositions, migrateToWorkpieceTypes, migrateToWorkspaceArtifacts,
+  migrateQuarantinedToFlagged,
 } from "./storage-schema/overseer-migrations";
 import type { Usage } from "@earendil-works/pi-ai";
 import {
@@ -2839,7 +2840,10 @@ class OverseerImpl implements AgentHooks {
       migrateToCreationSpecs(this);
       // The upload disclosure's collection is new, so its migration only stamps the version.
       migrateToUploadDispositions(this);
-    migrateToWorkspaceArtifacts(this);
+      migrateToWorkspaceArtifacts(this);
+      // The old v0.1 secrets-match rows were `quarantined`; the disposition rename moves them to
+      // `flagged` (identified, still readable, owner notified) in both ledger collections.
+      migrateQuarantinedToFlagged(this);
       if (this.storage.deleting.get() || this.#userUpdatesQueued()) {
         this.#userUpdatesRetryAt = this.#scheduledAlarm ?? Date.now() + 1_000;
         this.#updateAlarm();
@@ -8841,7 +8845,8 @@ class OverseerImpl implements AgentHooks {
 
   /**
    * The row written when an upload's bytes land (Overseer.uploadBlob), before any message names
-   * it: `pending`, or `quarantined` at once when the content matched a secrets pattern. Written
+   * it: `pending`, or `flagged` at once when the content matched a secrets pattern (identified,
+   * still readable, owner notified of its location). Written
    * in durable storage, so a session abandoned after uploading still leaves the row.
    */
   recordChatUploadIngest(input: {
@@ -9074,7 +9079,8 @@ class OverseerImpl implements AgentHooks {
 
   // The disposition event for one attachment, inside the commit transaction: update the row
   // written at upload (or write one for a handle that never uploaded through uploadBlob) to
-  // `kept`, or to `quarantined` on a secrets match. The file is never deleted.
+  // `kept`, or to `flagged` on a secrets match (kept, still readable, owner notified of its
+  // location). The file is never deleted.
   #recordUploadDisposition(
       chatId: number, attachment: ChatAttachmentRef, uploader: AiChatAuthorInfo,
       legacyData?: Uint8Array): void {
@@ -16357,7 +16363,8 @@ class OverseerClientInterface extends RpcTarget implements Overseer {
         let counts = this.impl.uploadDispositionCounts();
         let previous = metadata.uploads;
         if (previous !== undefined && previous.pending === counts.pending &&
-            previous.kept === counts.kept && previous.quarantined === counts.quarantined &&
+            previous.kept === counts.kept && previous.flagged === counts.flagged &&
+            previous.quarantined === counts.quarantined &&
             previous.deleted === counts.deleted && previous.total === counts.total) return;
         metadata.uploads = counts;
         callback(metadata).catch(unsubscribe);
@@ -16374,7 +16381,8 @@ class OverseerClientInterface extends RpcTarget implements Overseer {
         let counts = this.impl.workspaceArtifactCounts();
         let previous = metadata.artifacts;
         if (previous !== undefined && previous.pending === counts.pending &&
-            previous.kept === counts.kept && previous.quarantined === counts.quarantined &&
+            previous.kept === counts.kept && previous.flagged === counts.flagged &&
+            previous.quarantined === counts.quarantined &&
             previous.deleted === counts.deleted && previous.total === counts.total) return;
         metadata.artifacts = counts;
         callback(metadata).catch(unsubscribe);
@@ -17434,7 +17442,8 @@ class OverseerClientInterface extends RpcTarget implements Overseer {
       patternClass = scanner.patternClass;
     }
     // The upload-disclosure row is written when the bytes land: an abandoned session still
-    // leaves it. A secrets match is quarantined here, at once, and the file is never deleted.
+    // leaves it. A secrets match is flagged here, at once (kept, still readable, owner notified
+    // of its location), and the file is never deleted.
     this.impl.recordChatUploadIngest({
       uploadId,
       ...(name !== undefined ? { name } : {}),
@@ -17465,7 +17474,8 @@ class OverseerClientInterface extends RpcTarget implements Overseer {
   }
 
   // The workspace's upload-disclosure rows: what the bin lists, one click from its count. A
-  // quarantined row names the secrets pattern class, never the value. Not for "use" sessions.
+  // flagged (or quarantined) row names the secrets pattern class, never the value. Not for "use"
+  // sessions.
   async listUploadDispositions(): Promise<ChatUploadDisposition[]> {
     return this.impl.listUploadDispositions();
   }

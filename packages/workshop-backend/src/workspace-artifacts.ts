@@ -106,8 +106,8 @@ export function findArtifactRow(
  * The row written when a producer publishes bytes (or a clone result) into the workspace
  * storage. The bytes are an immutable Git blob (`oid`); the row records the producer, the path,
  * the digest, the classification, the location and the disposition. A secrets match is recorded
- * at once as `credential-match` / `quarantined` with the pattern class, never the value; the
- * artifact is kept, not deleted.
+ * at once as `credential-match` / `flagged` (identified, still readable, owner notified of its
+ * location) with the pattern class, never the value; the artifact is kept, not deleted.
  */
 export function buildArtifactRecord(input: {
   artifactId: string;
@@ -147,11 +147,12 @@ export function buildArtifactRecord(input: {
     kind: "artifact",
     publishedAt,
     classification,
-    disposition: patternClass !== undefined ? "quarantined" : "kept",
+    disposition: patternClass !== undefined ? "flagged" : "kept",
     ...(patternClass !== undefined ? {
       disposedAt: now,
       disposedBy: input.author,
-      reason: `Matched secrets pattern class ${patternClass}; the artifact was kept, not deleted.`,
+      reason: `Matched secrets pattern class ${patternClass}; the artifact was flagged, kept and ` +
+        `still readable, not deleted.`,
       secretMatch: { patternClass },
     } : {}),
     ...(input.source !== undefined ? { source: input.source } : {}),

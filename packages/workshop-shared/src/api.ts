@@ -4331,8 +4331,20 @@ export type UploadClassification =
   | "credential-match"
   | "unknown";
 
-/** What became of an uploaded file. Every upload row has exactly one of these. */
-export type UploadDisposition = "pending" | "kept" | "quarantined" | "deleted";
+/**
+ * What became of an uploaded file. Every upload row has exactly one of these.
+ *
+ * `flagged` and `quarantined` are different states (owner decision 2026-12-24): `flagged` means
+ * identified — the file is still readable and the owner is notified of where it is; `quarantined`
+ * means moved, read restricted. This version emits `flagged` for a secrets match; `quarantined` is
+ * in the enum now for the state that restricts reads, and no v0.1 path emits it.
+ */
+export type UploadDisposition =
+  | "pending"
+  | "kept"
+  | "flagged"
+  | "quarantined"
+  | "deleted";
 
 /**
  * Where an upload's bytes are. `d1:record` is the workspace's durable record store (the Overseer
@@ -4356,11 +4368,12 @@ export type UploadSecretPatternClass =
 /**
  * A disposition row for one uploaded file, written when its bytes land so that an abandoned
  * session still leaves a record (spec §3). The row is updated in place as the upload is attached
- * to a chat (`kept` or `quarantined`) and when its chat is deleted (`deleted`); it is never
- * removed, so `kept + quarantined + deleted + pending == total uploads` holds for the workspace.
+ * to a chat (`kept` or `flagged`) and when its chat is deleted (`deleted`); it is never removed,
+ * so `kept + flagged + quarantined + deleted + pending == total uploads` holds for the workspace.
  *
- * A `quarantined` row records the path, the digest and the matched pattern class, never the
- * matched value. The file is kept, never deleted.
+ * A `flagged` row records the path, the digest and the matched pattern class, never the matched
+ * value: the file is kept, still readable, and the owner is told where it is. `quarantined` is the
+ * future state where the file is moved and reads are restricted; this version emits `flagged`.
  */
 export type ChatUploadDisposition = {
   /** The row's key: `upload:<upload id>`. */
@@ -4397,6 +4410,7 @@ export type ChatUploadDisposition = {
 export type UploadDispositionCounts = {
   pending: number;
   kept: number;
+  flagged: number;
   quarantined: number;
   deleted: number;
   total: number;
@@ -4442,7 +4456,7 @@ export type WorkspaceArtifactSource = {
  * One row of the workspace's unified artifact ledger: a user upload or an agent artifact. The
  * upload-disclosure row is the base; an artifact adds its `kind`, its `producer`, and (when it
  * was produced from a source) `source`. Every row has exactly one disposition, and the invariant
- * `kept + quarantined + deleted + pending == total artifacts` holds for the workspace.
+ * `kept + flagged + quarantined + deleted + pending == total artifacts` holds for the workspace.
  *
  * An artifact's `id` is the row key (`artifact:<artifact id>`); an upload's is `upload:<upload id>`.
  * A chat message names either by its bare id in `workspace://artifact/<id>`.
@@ -4496,7 +4510,7 @@ export type WorkspaceArtifactContent = {
   content: Uint8Array;
 };
 
-/** The workspace artifact ledger's counts, the same four dispositions as uploads. */
+/** The workspace artifact ledger's counts, the same five dispositions as uploads. */
 export type WorkspaceArtifactCounts = UploadDispositionCounts;
 
 /**
@@ -5796,9 +5810,10 @@ export type WorkspaceMetadata = {
   storageBytes?: number;
 
   /**
-   * The upload disclosure's counts: how many uploaded files are pending, kept, quarantined and
-   * deleted, and their total. The workspace's bin shows the count live; the invariant
-   * `kept + quarantined + deleted + pending == total` always holds. Not sent to "use" sessions.
+   * The upload disclosure's counts: how many uploaded files are pending, kept, flagged,
+   * quarantined and deleted, and their total. The workspace's bin shows the count live; the
+   * invariant `kept + flagged + quarantined + deleted + pending == total` always holds. Not sent
+   * to "use" sessions.
    */
   uploads?: UploadDispositionCounts;
 
@@ -7131,7 +7146,8 @@ export interface Overseer extends RpcTarget {
    * attached to a message (see ChatUploadDisposition). Pass `options` with the attachment's
    * display name, declared MIME type and client upload id so the row is classified and so the
    * attachment later updates that same row; content that matches a secrets pattern is marked
-   * `credential-match` and `quarantined` at once, and is never deleted.
+   * `credential-match` and `flagged` at once (kept, still readable, owner notified of its
+   * location), and is never deleted.
    */
   uploadBlob(content: Uint8Array | { stream: ReadableStream<Uint8Array>; byteLength: number },
              options?: ChatAttachmentUploadOptions)
@@ -7163,8 +7179,8 @@ export interface Overseer extends RpcTarget {
 
   /**
    * The workspace's upload-disclosure rows, newest upload first: every file a session uploaded
-   * and what became of it (`pending`, `kept`, `quarantined` or `deleted`), with its path,
-   * classification and location. The bin lists these; a quarantined row names the secrets
+   * and what became of it (`pending`, `kept`, `flagged`, `quarantined` or `deleted`), with its
+   * path, classification and location. The bin lists these; a `flagged` row names the secrets
    * pattern class it matched, never the matched value. Not available in use-only sessions.
    */
   listUploadDispositions(): Promise<ChatUploadDisposition[]>;
@@ -7174,7 +7190,8 @@ export interface Overseer extends RpcTarget {
    * blob and an `artifact:<id>` ledger row with the producer recorded. The returned `reference`
    * (`workspace://artifact/<id>`) is what a chat message names; a consumer resolves it through
    * `resolveArtifact()`/`readArtifact()` without a URL or a clone. A secrets match is recorded as
-   * `credential-match` and quarantined, never deleted. Not available in use-only sessions.
+   * `credential-match` and flagged (kept, readable, never deleted). Not available in use-only
+   * sessions.
    */
   publishArtifact(input: PublishArtifactInput): Promise<PublishedWorkspaceArtifact>;
 
