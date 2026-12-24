@@ -430,7 +430,7 @@ describe("the disposition ledger D1 projection", () => {
         if (wrapped.some(statement => statement.withheld)) {
           throw new Error("withheld D1 row for test");
         }
-        return await base.batch(wrapped.map(statement => statement.statement ?? statement as unknown as D1PreparedStatement));
+        return await base.batch(wrapped.map(statement => statement.withheld !== undefined ? statement.statement! : statement as unknown as D1PreparedStatement));
       },
     } as unknown as D1Database;
     const projector = new DispositionProjector(
