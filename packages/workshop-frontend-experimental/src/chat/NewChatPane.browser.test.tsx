@@ -2,10 +2,13 @@
 // The home page's composer over a made-up backend, as the app draws it: what it opens with, what
 // it keeps, and how the files of a chat that does not exist yet get to the workspace it starts in.
 
-import { useState } from 'react'
+import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
+import type { AddedConnection } from '@/connections/AddConnection'
+import { ADMIN_KEY, ADMIN_SERVICE } from '@/connections/connectionChoices'
+import { unsentWork } from '@/hooks/unsentWork'
 import { OutputsFeedProvider } from '@/library/OutputsFeedProvider'
 import { endKeptDrafts, forgetKeptDrafts, readKeptDraft, resumeKeptDrafts, writeKeptDraft } from '@/prefs/keptDrafts'
 import { ApiContext } from '@/rpc/ApiContext'
@@ -228,6 +231,91 @@ it('holds how the chat keeps its changes once the first message is on its way, w
   await userEvent.keyboard('Hello')
   sendButton()!.click()
   await expect.poll(() => start.mock.calls.length, SOON).toBe(1)
-  expect(start.mock.calls[0].at(-1)).toBe('review')
+  // `start` takes the mode eighth and `allowAdminCarry` ninth: false here, as nothing was carried.
+  expect(start.mock.calls[0][7]).toBe('review')
+  expect(start.mock.calls[0][8]).toBe(false)
   expect(await choices()).toEqual([['Review', false], ['Auto', true]])
+})
+
+// The add-a-connection flow is covered by `AddConnection.test.tsx` (jsdom) and its admin dialog by
+// `AdminConnectionDialog.browser.test.tsx`; here the page is handed an admin connection added for
+// another workspace, which is what the admin-consent path carries.
+vi.mock('@/connections/AddConnection', () => ({
+  AddConnection: ({ onAdded }: { onAdded: (connection: AddedConnection) => Promise<void> | void }) => (
+    <button type="button" data-testid="add-admin-connection" onClick={() => void onAdded(ADMIN_CONNECTION)}>
+      Add deployment admin from another workspace
+    </button>
+  ),
+}))
+
+// The deployment's admin connection, made for another workspace than the one the chat starts in.
+const ADMIN_CONNECTION: AddedConnection = {
+  gatekeeperId: 7,
+  workspaceId: 'other-workspace',
+  source: { admin: true },
+  description: { url: 'https://example.com/admin', title: 'Deployment admin', snippet: '', suggestedBindingName: 'ADMIN', tsType: 'Thing' },
+  vendorId: ADMIN_KEY,
+  service: ADMIN_SERVICE,
+  kind: 'Deployment admin',
+}
+
+const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]')
+const buttonNamed = (name: string) => [...(dialog()?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find((button) => (button.getAttribute('aria-label') ?? button.textContent) === name)
+
+// Adds the admin connection for another workspace to the draft, as the + menu's dialog does.
+const addAdminConnection = async () => {
+  container.querySelector<HTMLButtonElement>('[data-testid="add-admin-connection"]')!.click()
+  await expect.poll(() => container.textContent, SOON).toContain('Deployment admin')
+}
+
+it('asks before carrying the deployment admin connection into the workspace the chat starts in, and carries it only once agreed', async () => {
+  const start = vi.fn<Start>(async () => ({ workspaceId: MOCK_WORKSPACE_ID, chatId: 1 }))
+  const onStarted = vi.fn<() => Promise<void>>(async () => {})
+  render({ start, startIn: MOCK_WORKSPACE_ID, onStarted })
+  await expect.poll(field, SOON).not.toBeNull()
+  await addAdminConnection()
+
+  field()!.focus()
+  await userEvent.keyboard('Hello')
+  sendButton()!.click()
+
+  // Nothing goes until the user agrees to making the admin connection again where the chat starts.
+  await expect.poll(() => dialog()?.textContent, SOON).toContain('Add deployment admin')
+  expect(start).not.toHaveBeenCalled()
+  // Unsent work is held while the consent dialog has the message, its files and its connections.
+  expect(unsentWork.has()).toBe(true)
+
+  await act(async () => buttonNamed('Add')!.click())
+  await expect.poll(() => start.mock.calls.length, SOON).toBe(1)
+  const [text, files, modelId, , , connections, , mode, allowAdminCarry] = start.mock.calls[0]!
+  expect(text).toBe('Hello')
+  expect(files).toEqual([])
+  expect(modelId).toBe('mock-model')
+  expect(connections).toMatchObject([{ gatekeeperId: 7, workspaceId: 'other-workspace', source: { admin: true } }])
+  expect(mode).toBe('review')
+  expect(allowAdminCarry).toBe(true)
+  await expect.poll(() => onStarted.mock.calls.length, SOON).toBe(1)
+  expect(onStarted).toHaveBeenCalledWith({ workspaceId: MOCK_WORKSPACE_ID, chatId: 1 })
+})
+
+it('sends nothing and keeps the draft, with its admin connection, when the admin carry is put away', async () => {
+  const start = vi.fn<Start>(async () => ({ workspaceId: MOCK_WORKSPACE_ID, chatId: 1 }))
+  render({ start, startIn: MOCK_WORKSPACE_ID })
+  await expect.poll(field, SOON).not.toBeNull()
+  await addAdminConnection()
+
+  field()!.focus()
+  await userEvent.keyboard('Hello')
+  sendButton()!.click()
+  await expect.poll(() => dialog()?.textContent, SOON).toContain('Add deployment admin')
+  expect(unsentWork.has()).toBe(true)
+
+  await act(async () => buttonNamed('Cancel')!.click())
+  await expect.poll(dialog, SOON).toBeNull()
+  expect(start).not.toHaveBeenCalled()
+  // The draft is still here, with its admin connection, to send again or take off. (The page stays
+  // unsent work while the real composer holds that draft, so `unsentWork` is still held here; the
+  // `adminCarry` hold on its own is pinned by the jsdom `NewChatPane.test.tsx`.)
+  await expect.poll(() => container.textContent, SOON).toContain('Hello')
+  await expect.poll(() => container.textContent, SOON).toContain('Deployment admin')
 })
