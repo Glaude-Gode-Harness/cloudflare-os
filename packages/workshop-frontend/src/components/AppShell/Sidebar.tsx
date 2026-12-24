@@ -7,6 +7,8 @@ import {
   Hexagon,
   House,
   MagnifyingGlass,
+  Monitor,
+  Robot,
   SidebarSimple,
   SquaresFour,
   Stack,
@@ -15,7 +17,7 @@ import { useSiteName } from '../../ServerConfigContext'
 import SiteLogo from '../SiteLogo'
 import { useGatekeeperApps } from '../../useGatekeeperApps'
 import { openCommandPalette } from './commandPaletteBus'
-import SidebarItem from './SidebarItem'
+import SidebarItem, { SidebarExternalItem } from './SidebarItem'
 import {
   SidebarWorkspacesProvider,
   SidebarWorkspacesTools,
@@ -142,6 +144,18 @@ export default function Sidebar({
               to="/outputs"
               label="Outputs"
               icon={<Stack size={14} weight="regular" />}
+              collapsed={collapsed}
+            />
+            <SidebarExternalItem
+              href="http://127.0.0.1:58649"
+              label="Glaude Gode Harness"
+              icon={<Robot size={14} weight="regular" />}
+              collapsed={collapsed}
+            />
+            <SidebarExternalItem
+              href="https://aios.glaudegode.com"
+              label="AI OS Shell"
+              icon={<Monitor size={14} weight="regular" />}
               collapsed={collapsed}
             />
             {/* Gatekeeper management apps (e.g. the Context Library), listed dynamically. */}

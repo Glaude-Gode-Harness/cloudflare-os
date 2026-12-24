@@ -59,3 +59,36 @@ export default function SidebarItem({
     </Link>
   )
 }
+
+export type SidebarExternalItemProps = {
+  icon: ReactNode
+  label: string
+  href: string
+  collapsed?: boolean
+}
+
+/**
+ * An external-link nav row with the same look as SidebarItem. Opens in a new tab; it never
+ * participates in the router's active state.
+ */
+export function SidebarExternalItem({
+  icon,
+  label,
+  href,
+  collapsed = false,
+}: SidebarExternalItemProps) {
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      title={collapsed ? label : undefined}
+      className="group relative flex h-11 items-center gap-2.5 rounded-lg px-2.5 text-[14px] leading-5 font-normal text-kumo-default transition-colors hover:bg-kumo-tint md:h-8 md:text-[13px] md:leading-[18px]"
+    >
+      <span className="flex h-5 w-5 shrink-0 items-center justify-center text-kumo-subtle transition-colors group-hover:text-kumo-default">
+        {icon}
+      </span>
+      {!collapsed && <span className="min-w-0 flex-1 truncate">{label}</span>}
+    </a>
+  )
+}
