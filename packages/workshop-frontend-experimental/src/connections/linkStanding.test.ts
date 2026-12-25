@@ -37,6 +37,14 @@ describe('linkStanding', () => {
     expect(linkStanding([], DOC_URL)).toBeUndefined()
   })
 
+  it('recognizes a repository link, and leaves an MCP endpoint to be added from the + menu', () => {
+    const MCP = [kind('https://*', { title: 'Any MCP server' })]
+    expect(linkStanding([service('github', GITHUB)], 'https://github.com/cloudflare/gadgets')).toMatchObject({ vendorId: 'github', resource: { title: 'Repository' } })
+    // An MCP server is any HTTPS endpoint, so no pasted link can be told as one: the + menu's
+    // MCP Server form is where its endpoint is entered.
+    expect(linkStanding([service('mcp', MCP)], 'https://mcp.example.com/mcp')).toBeUndefined()
+  })
+
   it('asks a new account for the kinds given one by one that the link is shown with', () => {
     expect(linkStanding([service('google', GOOGLE)], DOC_URL)?.asks).toEqual([DOC])
     expect(linkStanding([service('github', GITHUB)], 'https://github.com/cloudflare/gadgets')?.asks).toEqual([])

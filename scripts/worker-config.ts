@@ -59,6 +59,12 @@ export interface WranglerExtras {
    * it Miniflare keys local data by binding name, orphaning data already stored under these ids.
    */
   kvPreviewIds?: Record<string, string>;
+  /**
+   * Wrangler's top-level `artifacts` bindings. @cloudflare/config has no field for this yet, so a
+   * config that needs one declares it here and the generator emits it verbatim. The release
+   * manifest decides whether a customer instance may carry it.
+   */
+  artifacts?: Array<{ binding: string; namespace: string }>;
 }
 
 /** The `wrangler` export of a gatekeeper validated by capnweb-validate that imports .txt/.svg. */

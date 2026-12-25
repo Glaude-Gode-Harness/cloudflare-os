@@ -11,7 +11,9 @@ export default defineGadgetsWorker({
   env: {
     // Public-collections snapshot KV. The preview id in `wrangler` preserves existing dev data.
     CONTEXT_COLLECTIONS: bindings.kv(),
-    // Optional: add an Artifacts binding named ARTIFACTS to enable Git-backed collections.
+    // The ARTIFACTS binding is declared through the `wrangler` export because @cloudflare/config
+    // has no field for it. It enables Git-backed collections where Artifacts is available; the
+    // customer release manifest cuts the closed-beta binding and the gatekeeper degrades gracefully.
   },
 
   observability: OBSERVABILITY,
@@ -20,6 +22,7 @@ export default defineGadgetsWorker({
 export const wrangler = {
   build: CAPNWEB_VALIDATE_BUILD,
   kvPreviewIds: { CONTEXT_COLLECTIONS: "gadgets-context-collections" },
+  artifacts: [{ binding: "ARTIFACTS", namespace: "default" }],
 } satisfies WranglerExtras;
 
 /** DO classes are reached via ctx.exports; no durable_objects binding needed. */

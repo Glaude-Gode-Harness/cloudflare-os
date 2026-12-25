@@ -4,7 +4,7 @@ import type { SupportedResource } from '@gadgets/workshop-shared/gatekeeper'
 import type { ConnectionChoice } from '@/blocks/AddConnectionDialog'
 import { AgentMark } from '@/blocks/AgentMark'
 import { resourceGroups, type Connection } from './connectionList'
-import { byServiceRelevance } from './serviceRelevance'
+import { byRelevance, byServiceRelevance } from './serviceRelevance'
 
 /** A kind of resource of a service that can be connected, with what its form is opened by. */
 export type ServiceChoice = ConnectionChoice & {
@@ -91,18 +91,49 @@ export type AddableService = {
   kinds: AddableConnection[]
   /** What it is for, in a few words, for what is not a service whose kinds say so. */
   about?: string
+  /**
+   * A tool the deployment adds as it is (`autoProvisionsAccount`), such as the Context Library,
+   * which is turned on for the user's chats rather than connected to one resource: choosing it
+   * turns it on and gives it to every chat, with nothing to sign in to or to pick.
+   */
+  instant?: boolean
 }
 
 const alone = (choice: ConnectionChoice, about: string): AddableService => ({ key: choice.key, service: choice.service, connected: choice.connected, kinds: [choice], about })
+
+// The tools most people want first, as onboarding offers them (`settings/onboardingSteps.ts`).
+const TOOLS_FIRST = ['websearch', 'context', 'scheduler', 'container']
 
 /** An agent, as the service it is offered as: what a gadget's Agents tab opens adding one at. */
 export const AGENT_ADDABLE = alone(AGENT_CHOICE, 'For a gadget to call on')
 
 /**
+ * The tools the deployment adds as it is and the user does not have yet, the ones most people use
+ * first: the Context Library, Web Search and Scheduled Tasks, each turned on from the chat as from
+ * the Connections page. One with an account already is not here: `connectionsOf` lists it as an
+ * account (or, when the deployment forces it, hides it), so there is nothing left to turn on.
+ */
+const toolServices = (connections: readonly Connection[]): AddableService[] =>
+  connections
+    .flatMap((each) => (each.kind === 'service' && each.vendor.autoProvisionsAccount
+      ? [{ vendorId: each.vendorId, name: each.vendor.displayName, vendor: each.vendor }]
+      : []))
+    .toSorted(byRelevance(TOOLS_FIRST))
+    .map(({ vendorId, vendor }): AddableService => ({
+      key: vendorId,
+      service: { name: vendor.displayName, logoUrl: vendor.logo?.url, color: vendor.color },
+      connected: false,
+      kinds: [],
+      instant: true,
+      about: 'Turn on for your chats',
+    }))
+
+/**
  * The services something can be connected of, the likeliest first: those the user has an account
- * on, the ones most people use first, then a model and an agent, which need none, and the admin
+ * on, the ones most people use first, then a model and an agent, which need none, the admin
  * connection where it is offered (`admin`), then those still to be signed in to, in the same
- * order. Each once, with all of its kinds.
+ * order, and last the tools the deployment adds as it is, still to be turned on. Each once, with
+ * all of its kinds (a tool having none).
  */
 export const addableServices = (connections: readonly Connection[], { admin = false }: { admin?: boolean } = {}): AddableService[] => {
   // In the order each service offers its kinds, rather than by their names.
@@ -121,5 +152,6 @@ export const addableServices = (connections: readonly Connection[], { admin = fa
     AGENT_ADDABLE,
     ...(admin ? [alone(ADMIN_CHOICE, 'Reads this deployment’s admin settings')] : []),
     ...ranked.filter(({ connected }) => !connected),
+    ...toolServices(connections),
   ]
 }

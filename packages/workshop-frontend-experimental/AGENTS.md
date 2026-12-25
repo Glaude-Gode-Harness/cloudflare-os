@@ -1200,9 +1200,17 @@ Besides the services' kinds, a model and an agent (see Agents), `AddConnection` 
 deployment's built-in admin connection (`AdminConnectionDialog`, `newAdminGatekeeper()`), which
 says before it is added that only deployment admins can open the workspace while it has it. A new
 chat that starts in another workspace than the one its connections were added in makes each again
-there, but not this one, nor an agent that was given connections (`startConversation`'s
-`cannotFollow`): the message stops, before anything is made there, and says to add it again in
-that workspace, where what adding it does is said. It
+there, but not an agent that was given connections (`startConversation`'s `cannotFollow`): the
+message stops, before anything is made there, and says to add it again in that workspace, where
+what adding it does is said. The admin connection is made again there too, but only with the user's
+consent: `NewChatPane` holds the message (`adminCarry`), opens `AdminConnectionDialog`, and its Add
+sends the held message itself with `allowAdminCarry` true (`startConversation`); Add sends directly,
+so the send does not depend on the dialog reporting its close. **That consent dialog is
+load-bearing for workspace visibility:** while a workspace holds the admin connection only
+deployment admins can open it, so the check that opens the dialog — and `startConversation`'s
+refusal without `allowAdminCarry` — is what stops a draft from silently making another workspace
+admin-only; removing it re-opens the hole. `allowAdminCarry` is set only by that consent path,
+never by another caller. It
 is offered as the old app offered it (`useOffersAdminConnection`, over `mayOfferAdminConnection`,
 plain and tested): to a deployment admin (`amIAdmin()`), in a workspace of their own (the
 workspace list's `owner`), while the deployment has it on (`ServerConfig.adminConnectionEnabled`,
