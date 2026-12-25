@@ -149,7 +149,13 @@ vi.mock('@cloudflare/kumo', () => {
       Separator: () => <hr />,
     },
   )
-  return { DropdownMenu, useKumoToastManager: () => ({ add: () => {} }) }
+  // The editor's chrome shows the upload bin and the storage notice, which use Kumo's Popover.
+  const Pass = ({ children }: { children?: ReactNode }) => children ?? null
+  const Null = () => null
+  const Popover = new Proxy(Pass, {
+    get: (_target, property) => property === 'Root' ? Null : Pass,
+  })
+  return { DropdownMenu, Popover, useKumoToastManager: () => ({ add: () => {} }) }
 })
 
 vi.mock('./AuthContext', () => ({

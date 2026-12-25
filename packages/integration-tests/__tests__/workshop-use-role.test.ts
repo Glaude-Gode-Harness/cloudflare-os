@@ -170,6 +170,14 @@ const DENIED_OVERSEER: Record<Exclude<keyof Overseer, keyof RpcTarget | UseSurfa
   revokeShareLink: ws => ws.revokeShareLink("link", []),
   changeDefaultShareLink: ws => ws.changeDefaultShareLink("link", "workspace", []),
   previewRevokeShareLink: ws => ws.previewRevokeShareLink("link"),
+  // Workspace artifacts and the upload dispositions they share a ledger with.
+  listUploadDispositions: ws => ws.listUploadDispositions(),
+  publishArtifact: ws => ws.publishArtifact({ path: "artifact.txt", content: new Uint8Array() }),
+  cloneArtifactFromUrl: ws =>
+    ws.cloneArtifactFromUrl({ url: "https://github.com/gadgets-test/artifact.git" }),
+  resolveArtifact: ws => ws.resolveArtifact("artifact"),
+  readArtifact: ws => ws.readArtifact("artifact"),
+  listWorkspaceArtifacts: ws => ws.listWorkspaceArtifacts(),
 };
 
 const deniedGadget = (chatId: number): Record<
