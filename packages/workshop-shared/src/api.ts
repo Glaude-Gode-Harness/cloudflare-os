@@ -3822,6 +3822,29 @@ export interface AdminApi {
   getAdminAuditStats(options?: AdminAuditStatsQuery): Promise<AdminAuditStats>;
 
   /**
+   * Read the upload/artifact disposition ledger's D1 projection (the joinable read model for
+   * audit, NOC and trajectory consumers; the Overseer Durable Object remains the system of
+   * record). Newest first by `uploadedAt`, then `id`, filtered by `workspaceId`, `disposition`
+   * and `kind` when given. `records` is the projected row in the unified WorkspaceArtifact shape
+   * plus `workspaceId` and `projectedAt`; `counts` is one row per workspace (only the workspace
+   * filter narrows it) carrying the invariant `kept + flagged + quarantined + deleted + pending
+   * == total`, and this refuses to answer with an error if any workspace's projection fails that
+   * invariant. `total` is the number of records matching the filters, before limit/offset.
+   * Rejects a `limit` outside 1..DISPOSITION_LEDGER_MAX_LIMIT, a negative/non-integer `offset`, a
+   * malformed workspace id, or an unknown disposition or kind. Read-only.
+   */
+  listDispositionLedger(options?: DispositionLedgerQuery): Promise<DispositionLedgerPage>;
+
+  /**
+   * The disposition projection's completeness check, per workspace known to the directory (plus
+   * any workspace with D1 rows): the Overseer's current sequence minus D1's `MAX(seq)` for that
+   * workspace. `seqDiff > 0` means a projected row/transition is missing while D1's counts may
+   * still say invariant_holds = 1; `reconciled` is true only at 0. Read-only; the Overseer alarm
+   * also runs this per workspace and logs `disposition.reconciliation.failed` when it is > 0.
+   */
+  listDispositionLedgerReconciliation(): Promise<DispositionLedgerReconciliation[]>;
+
+  /**
    * Set how much of a workspace and of a user's account inspectWorkspace() and inspectUser() may
    * show (see ADMIN_WORKSPACE_ACCESS_LEVELS), DEFAULT_ADMIN_WORKSPACE_ACCESS by default. Throws
    * for a value that is not a level, and for a level above the deployment's maximum
@@ -4318,6 +4341,267 @@ export type AdminChatState = {
    * listActions() holds each. */
   pendingActionIds: number[];
 };
+
+/**
+ * What an uploaded file is, as the upload disclosure classifies it (spec §3). `credential-match`
+ * means the content matched a secrets pattern (see `UploadSecretPatternClass`).
+ */
+export type UploadClassification =
+  | "document"
+  | "image"
+  | "archive"
+  | "config"
+  | "credential-match"
+  | "unknown";
+
+/**
+ * What became of an uploaded file. Every upload row has exactly one of these.
+ *
+ * `flagged` and `quarantined` are different states (owner decision 2026-12-24): `flagged` means
+ * identified — the file is still readable and the owner is notified of where it is; `quarantined`
+ * means moved, read restricted. This version emits `flagged` for a secrets match; `quarantined` is
+ * in the enum now for the state that restricts reads, and no v0.1 path emits it.
+ */
+export type UploadDisposition =
+  | "pending"
+  | "kept"
+  | "flagged"
+  | "quarantined"
+  | "deleted";
+
+/**
+ * Where an upload's bytes are. `d1:record` is the workspace's durable record store (the Overseer
+ * Durable Object's SQLite storage, this repository's equivalent of the spec's D1); `local-only`
+ * is reserved for bytes held only in local state; `r2://…` names an R2 object.
+ *
+ * Declared as plain text, not a union with an `` `r2://${string}` `` member, because the API schema
+ * format widens a template-literal type to `string` (`packages/api-schema/src/extract.ts`), and
+ * `packages/api-schema/__tests__/dts.test.ts` holds the generated declaration to this one: a
+ * pattern member could never match what the generator emits. The three forms stay documented here.
+ */
+export type UploadLocation = string;
+
+/** The secrets pattern class an upload matched. A finding names the class, never the value. */
+export type UploadSecretPatternClass =
+  | "private-key"
+  | "aws-access-key-id"
+  | "github-token"
+  | "openai-anthropic-key"
+  | "stripe-key"
+  | "google-api-key"
+  | "slack-token"
+  | "jwt"
+  | "dotenv-secret-assignment";
+
+/**
+ * A disposition row for one uploaded file, written when its bytes land so that an abandoned
+ * session still leaves a record (spec §3). The row is updated in place as the upload is attached
+ * to a chat (`kept` or `flagged`) and when its chat is deleted (`deleted`); it is never removed,
+ * so `kept + flagged + quarantined + deleted + pending == total uploads` holds for the workspace.
+ *
+ * A `flagged` row records the path, the digest and the matched pattern class, never the matched
+ * value: the file is kept, still readable, and the owner is told where it is. `quarantined` is the
+ * future state where the file is moved and reads are restricted; this version emits `flagged`.
+ */
+export type ChatUploadDisposition = {
+  /** The row's key: `upload:<upload id>`. */
+  id: string;
+  /** The chat whose message carries the upload, once it is attached. */
+  chatId?: number;
+  /** The uploaded display name, sanitized; absent when none was supplied. */
+  name?: string;
+  /** The file's path: its declared filename until attached, then its path in the chat worktree. */
+  path: string;
+  /** SHA-1 Git blob OID of the uploaded bytes (the workspace's immutable content identity). */
+  digest: string;
+  /** The immutable Git blob holding the bytes, once known. */
+  oid?: string;
+  /** Size of the uploaded bytes. */
+  size: number;
+  mimeType: string;
+  /** When the bytes landed, as an ISO-8601 UTC instant. */
+  uploadedAt: string;
+  uploader: AiChatAuthorInfo;
+  classification: UploadClassification;
+  disposition: UploadDisposition;
+  /** When the disposition was recorded, as an ISO-8601 UTC instant. */
+  disposedAt?: string;
+  disposedBy?: AiChatAuthorInfo;
+  /** Why the disposition is what it is. Never carries a matched secret value. */
+  reason?: string;
+  location: UploadLocation;
+  /** Present only when classification is `credential-match`; names the class, not the value. */
+  secretMatch?: { patternClass: UploadSecretPatternClass };
+};
+
+/** The upload disclosure's counts, which always sum as its invariant requires. */
+export type UploadDispositionCounts = {
+  pending: number;
+  kept: number;
+  flagged: number;
+  quarantined: number;
+  deleted: number;
+  total: number;
+};
+
+/** Optional display metadata a client sends with `Overseer.uploadBlob()` for an attachment. */
+export type ChatAttachmentUploadOptions = {
+  /** The client's upload id; when given, the attachment uses it as its id (and its row's). */
+  uploadId?: string;
+  /** The original display filename. */
+  name?: string;
+  /** The declared MIME type. */
+  mimeType?: string;
+};
+
+/**
+ * How a workspace artifact entered the ledger: a user's upload (`upload:`) or an artifact a
+ * producer published (`artifact:`). One row shape serves both directions.
+ */
+export type WorkspaceArtifactKind = "upload" | "artifact";
+
+/** Who produced a workspace artifact: a human user or an agent. */
+export type WorkspaceArtifactProducer = {
+  kind: "user" | "agent";
+  /** The user's id (for a user) or the agent's model id (for an agent). */
+  id: string;
+  name?: string;
+};
+
+/**
+ * Where a published artifact came from when it was produced from a source rather than bytes the
+ * producer wrote. `url` is always sanitized: never userinfo, query or fragment, never a token.
+ */
+export type WorkspaceArtifactSource = {
+  kind: "clone";
+  /** The sanitized source host, e.g. `github.com` or `<account>.artifacts.cloudflare.net`. */
+  host: string;
+  url: string;
+  ref?: string;
+};
+
+/**
+ * One row of the workspace's unified artifact ledger: a user upload or an agent artifact. The
+ * upload-disclosure row is the base; an artifact adds its `kind`, its `producer`, and (when it
+ * was produced from a source) `source`. Every row has exactly one disposition, and the invariant
+ * `kept + flagged + quarantined + deleted + pending == total artifacts` holds for the workspace.
+ *
+ * An artifact's `id` is the row key (`artifact:<artifact id>`); an upload's is `upload:<upload id>`.
+ * A chat message names either by its bare id in `workspace://artifact/<id>`.
+ */
+export type WorkspaceArtifact = ChatUploadDisposition & {
+  kind: WorkspaceArtifactKind;
+  producer: WorkspaceArtifactProducer;
+  source?: WorkspaceArtifactSource;
+  /** When the artifact was published; for an upload, the same instant as `uploadedAt`. */
+  publishedAt?: string;
+};
+
+/** What `Overseer.publishArtifact()` takes: bytes a producer writes into the workspace storage. */
+export type PublishArtifactInput = {
+  /** The artifact's workspace path (its display name when `name` is absent). */
+  path: string;
+  /** The original display filename, sanitized. */
+  name?: string;
+  /** The declared MIME type. */
+  mimeType?: string;
+  /** The bytes to publish. */
+  content: Uint8Array;
+  /** The chat the producer acts for, when there is one. */
+  chatId?: number;
+};
+
+/**
+ * What `Overseer.cloneArtifactFromUrl()` takes: a GitHub or Cloudflare Artifacts Git URL and a
+ * credential reference name. Never a token: the URL's userinfo is refused, and the token is
+ * resolved server-side from the referenced credential.
+ */
+export type CloneArtifactUrlInput = {
+  url: string;
+  /** An allowlisted credential reference name (e.g. "github-token"), never a secret value. */
+  credentialRef?: string;
+  /** The branch, tag or commit to clone; the source's default when omitted. */
+  ref?: string;
+  /** The chat the producer acts for, when there is one. */
+  chatId?: number;
+};
+
+/** What a producer receives after publishing: the ledger row and the reference to put in chat. */
+export type PublishedWorkspaceArtifact = {
+  artifact: WorkspaceArtifact;
+  reference: string;
+};
+
+/** What `Overseer.readArtifact()` returns: the ledger row and the bytes the workspace stores. */
+export type WorkspaceArtifactContent = {
+  artifact: WorkspaceArtifact;
+  content: Uint8Array;
+};
+
+/** Default number of disposition-ledger records one read returns. */
+export const DISPOSITION_LEDGER_DEFAULT_LIMIT = 100;
+/** Most disposition-ledger records one read may return. */
+export const DISPOSITION_LEDGER_MAX_LIMIT = 500;
+
+/**
+ * One row of the disposition ledger's D1 projection: the unified WorkspaceArtifact row, plus the
+ * owning workspace (its Overseer DO id) and when the projection last wrote it. The Overseer's
+ * Durable Object storage is the system of record; this is the joinable read model.
+ */
+export type DispositionLedgerRecord = WorkspaceArtifact & {
+  workspaceId: string;
+  /** The DO's monotonic sequence for this row's latest projected transition. */
+  seq: number;
+  projectedAt: string;
+};
+
+/**
+ * The completeness check for one workspace's disposition projection: the Overseer's current
+ * sequence (`doMaxSeq`) minus the highest sequence actually present in D1 (`d1MaxSeq`). `seqDiff`
+ * > 0 means at least one projected transition is missing from D1; the D1 rows can still agree
+ * with one another (invariant_holds = 1) while this is positive. `reconciled` is `seqDiff === 0`.
+ */
+export type DispositionLedgerReconciliation = {
+  workspaceId: string;
+  doMaxSeq: number;
+  d1MaxSeq: number;
+  seqDiff: number;
+  reconciled: boolean;
+};
+
+/** Per-workspace disposition counts from the projection, with the ledger invariant's verdict. */
+export type DispositionLedgerCounts = UploadDispositionCounts & {
+  workspaceId: string;
+  /** `kept + flagged + quarantined + deleted + pending == total`. */
+  invariantHolds: boolean;
+};
+
+/** Filters for AdminApi.listDispositionLedger(). The filters combine. */
+export type DispositionLedgerQuery = {
+  /** Only this workspace (the Overseer DO id), at most 128 characters. */
+  workspaceId?: string;
+  /** Only rows in this disposition. */
+  disposition?: UploadDisposition;
+  /** Only rows of this kind: a user upload or a published artifact. */
+  kind?: WorkspaceArtifactKind;
+  /** Page size, 1..DISPOSITION_LEDGER_MAX_LIMIT; DISPOSITION_LEDGER_DEFAULT_LIMIT when absent. */
+  limit?: number;
+  /** Records to skip, a non-negative whole number; 0 when absent. */
+  offset?: number;
+};
+
+/** One page of the disposition ledger's D1 projection. */
+export type DispositionLedgerPage = {
+  /** The matching records, newest first. */
+  records: DispositionLedgerRecord[];
+  /** Per-workspace counts (narrowed only by workspaceId), each asserting the invariant. */
+  counts: DispositionLedgerCounts[];
+  /** How many records match the filters, before limit/offset. */
+  total: number;
+};
+
+/** The workspace artifact ledger's counts, the same five dispositions as uploads. */
+export type WorkspaceArtifactCounts = UploadDispositionCounts;
 
 /**
  * A file sent in a chat, as Overseer.getChatAttachment() and
@@ -5614,6 +5898,20 @@ export type WorkspaceMetadata = {
    * clients to warn; absent below it. Updated as it changes by a tenth of a GB.
    */
   storageBytes?: number;
+
+  /**
+   * The upload disclosure's counts: how many uploaded files are pending, kept, flagged,
+   * quarantined and deleted, and their total. The workspace's bin shows the count live; the
+   * invariant `kept + flagged + quarantined + deleted + pending == total` always holds. Not sent
+   * to "use" sessions.
+   */
+  uploads?: UploadDispositionCounts;
+
+  /**
+   * The unified artifact ledger's counts (uploads and agent artifacts together), with the same
+   * invariant. The artifact card and the bin read it live; not sent to "use" sessions.
+   */
+  artifacts?: WorkspaceArtifactCounts;
 
   /**
    * Set on a workspace shared with the user as "build" while their background view of its chats
@@ -6933,8 +7231,16 @@ export interface Overseer extends RpcTarget {
    * verified, and a stream that ends short of it or runs past it fails the call and stores no
    * blob (though pieces already written may remain, unreferenced, as after any interrupted
    * write). Either way, the OID is returned only once the whole blob is durably stored.
+   *
+   * Every upload records its upload-disclosure row when its bytes land, whether or not it is ever
+   * attached to a message (see ChatUploadDisposition). Pass `options` with the attachment's
+   * display name, declared MIME type and client upload id so the row is classified and so the
+   * attachment later updates that same row; content that matches a secrets pattern is marked
+   * `credential-match` and `flagged` at once (kept, still readable, owner notified of its
+   * location), and is never deleted.
    */
-  uploadBlob(content: Uint8Array | { stream: ReadableStream<Uint8Array>; byteLength: number })
+  uploadBlob(content: Uint8Array | { stream: ReadableStream<Uint8Array>; byteLength: number },
+             options?: ChatAttachmentUploadOptions)
       : Promise<GitOid>;
 
   /**
@@ -6960,6 +7266,52 @@ export interface Overseer extends RpcTarget {
    * use-only sessions.
    */
   getChatAttachment(chatId: number, id: string): Promise<ChatAttachmentInfo | undefined>;
+
+  /**
+   * The workspace's upload-disclosure rows, newest upload first: every file a session uploaded
+   * and what became of it (`pending`, `kept`, `flagged`, `quarantined` or `deleted`), with its
+   * path, classification and location. The bin lists these; a `flagged` row names the secrets
+   * pattern class it matched, never the matched value. Not available in use-only sessions.
+   */
+  listUploadDispositions(): Promise<ChatUploadDisposition[]>;
+
+  /**
+   * Publish an artifact into the workspace storage: the producer's bytes become an immutable Git
+   * blob and an `artifact:<id>` ledger row with the producer recorded. The returned `reference`
+   * (`workspace://artifact/<id>`) is what a chat message names; a consumer resolves it through
+   * `resolveArtifact()`/`readArtifact()` without a URL or a clone. A secrets match is recorded as
+   * `credential-match` and flagged (kept, readable, never deleted). Not available in use-only
+   * sessions.
+   */
+  publishArtifact(input: PublishArtifactInput): Promise<PublishedWorkspaceArtifact>;
+
+  /**
+   * The near-term clone-URL floor: recognize a GitHub or Cloudflare Artifacts Git URL, clone it
+   * server-side with a credential REFERENCE (never the URL's userinfo token; a URL carrying
+   * credentials is refused), store it as an artifact and return the artifact id + digest. The
+   * stored source URL is sanitized. Not available in use-only sessions.
+   */
+  cloneArtifactFromUrl(input: CloneArtifactUrlInput): Promise<PublishedWorkspaceArtifact>;
+
+  /**
+   * Resolve one artifact by its reference (`workspace://artifact/<id>`) or bare id, in the
+   * unified ledger (uploads and published artifacts). Returns the row (id, digest, producer,
+   * classification, disposition, location), or undefined when nothing matches. Not available in
+   * use-only sessions.
+   */
+  resolveArtifact(idOrReference: string): Promise<WorkspaceArtifact | undefined>;
+
+  /**
+   * Resolve an artifact and read the bytes the workspace stores under its digest. The consumer
+   * gets contents by id, never by fetching a URL. Not available in use-only sessions.
+   */
+  readArtifact(idOrReference: string): Promise<WorkspaceArtifactContent | undefined>;
+
+  /**
+   * The unified artifact ledger, newest first: every user upload and every published artifact.
+   * Not available in use-only sessions.
+   */
+  listWorkspaceArtifacts(): Promise<WorkspaceArtifact[]>;
 
   /**
    * Update the title of a chat. Usually not needed as a title is generated automatically from
@@ -8417,6 +8769,11 @@ export type ChatAttachmentHandle = {
   mimeType: string;
   /** Original display filename, sanitized when sending. */
   name?: string;
+  /**
+   * The client upload id passed to `uploadBlob()`; when present the attachment keeps that id so
+   * the upload's disposition row is updated in place rather than a new row being written.
+   */
+  uploadId?: string;
 } | {
   /** Legacy staged-upload ID; new clients use a blob OID instead. */
   id: string;

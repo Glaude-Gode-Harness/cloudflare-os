@@ -102,6 +102,9 @@ import {
   WorkpieceSummary,
 } from "@gadgets/workshop-shared/api";
 import { composeEpochChanges, type CodeChange } from "@gadgets/workshop-shared/code-change";
+import {
+  findWorkspaceArtifactReferences, workspaceArtifactReference,
+} from "@gadgets/workshop-shared/workspace-artifacts";
 import type { ChatChangeRow, ChatContentReader } from "./features/code/otClient";
 import { commitFileStore, type CommitFileReader } from "./features/code/commitFileStore";
 import {
@@ -158,6 +161,7 @@ import { formatFullTimestamp } from "./utils/formatTimestamp";
 import { copyToClipboard } from "./clipboard";
 import { isImeComposing } from "./keyboardEvent";
 import { ChatAttachmentGrid } from "./features/chat/attachments/ChatAttachmentGrid";
+import { WorkspaceArtifactCard } from "./features/artifacts/WorkspaceArtifactCard";
 import { readChatAttachment } from "./features/chat/attachments/readChatAttachment";
 import { ChatComposer } from "./features/chat/composer/ChatComposer";
 import { FocusChip } from "./features/gadget-focus/FocusChip";
@@ -6603,6 +6607,21 @@ function ChatInterface({
                               )}
                               {msg.focus && (
                                 <MessageFocusChip focus={msg.focus} onOpenFocus={onOpenFocus} />
+                              )}
+                              {findWorkspaceArtifactReferences(msg.message).length > 0 && (
+                                <div className="mt-1 flex max-w-[min(680px,78%)] flex-col items-end gap-1">
+                                  {findWorkspaceArtifactReferences(msg.message).map((id) => {
+                                    const reference = workspaceArtifactReference(id);
+                                    return (
+                                      <WorkspaceArtifactCard
+                                        key={id}
+                                        overseer={overseer}
+                                        reference={reference}
+                                        onSendToAgent={(ref) => handleSend(ref)}
+                                      />
+                                    );
+                                  })}
+                                </div>
                               )}
                               {endsUserGroup && (
                                 <div className="mt-0.5 flex items-center justify-end gap-2 pr-1 text-[11px] leading-4 text-kumo-inactive opacity-100 transition-opacity duration-150 ease-out sm:opacity-0 sm:group-hover/message:opacity-100 sm:group-focus-within/message:opacity-100">

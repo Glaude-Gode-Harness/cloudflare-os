@@ -9,6 +9,7 @@ interface __BaseEnv_Env {
 	LOADER: WorkerLoader;
 	BROWSER: BrowserRun;
 	CF_VERSION_METADATA: WorkerVersionMetadata;
+	DISPOSITION_DB: D1Database;
 }
 declare namespace Cloudflare {
 	interface GlobalProps {

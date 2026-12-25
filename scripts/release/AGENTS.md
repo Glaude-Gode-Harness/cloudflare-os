@@ -32,6 +32,15 @@ How customer instances get deployed.
   candidates that a later release has already superseded.
 - The manifest is covered by a golden-file test; after an intentional manifest change, regenerate
   with `UPDATE_GOLDEN=1 node --test scripts/release/manifest-lib.test.ts` and review the golden diff.
+- D1 bindings (`d1_databases`) are emitted as `{ type: "d1_database", name, database_name:
+  "$D1_<BINDING>_ID" }`. The deploy-side manifest renderer (outside cloudflare-os) must recognize
+  that type and placeholder and ERROR on an unknown type or placeholder — never skip a binding,
+  because a skipped D1 binding is absent at runtime and the disposition projection fails from day
+  one. The release step (`assertDeployableConfig` in `manifest-lib.ts`, called by
+  `build-release.ts`) refuses a config carrying the local-dev zero-UUID `database_id` or an
+  unsubstituted `$` placeholder, either of which would fail only at query time after deploy.
+  Roles: **rt/owner** (decision) and the **release-pipeline seat** (implementation). Milestone: the
+  **first customer release** (the existing release gate), before T-705 acceptance.
 - Running the flow by hand (upload and promote need `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`,
   `R2_SECRET_ACCESS_KEY`):
   - `node scripts/release/build-release.ts --out release-out` — build everything into `release-out/`

@@ -87,15 +87,19 @@ describe("useComposerAttachments", () => {
       new File(["one"], "one.txt", { type: "text/plain" }),
     ]));
     await waitFor(() => attachments[0]?.uploadState === "ready");
-    // Streamed, with its length for the server to verify.
-    const [upload] = uploadBlob.mock.calls[0];
+    // Streamed, with its length for the server to verify, and the disclosure's display metadata.
+    const [upload, options] = uploadBlob.mock.calls[0];
     if (upload instanceof Uint8Array) throw new Error("expected a streamed upload");
     expect(upload.byteLength).toBe(4);
     const pieces: number[] = [];
     for await (const piece of upload.stream) pieces.push(...piece);
     expect(pieces).toEqual([1, 2, 3, 4]);
+    expect(options).toEqual({
+      uploadId: attachments[0].id, name: "one.txt", mimeType: "text/plain",
+    });
     expect(attachments[0].ref).toEqual({
       oid: expect.stringMatching(/^[0-9a-f]{40}$/), mimeType: "text/plain", name: "one.txt",
+      uploadId: attachments[0].id,
     });
     const sentSnapshot = [...attachments];
 

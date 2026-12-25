@@ -92,7 +92,8 @@ export interface StagingConfig extends WranglerConfig {
   preview_urls?: boolean;
   /** Zone routes. Always deleted — the preview account has no zone. */
   routes?: unknown[];
-  /** D1 bindings. None today; stripped alongside the other resource lists. */
+  /** D1 bindings (the Workshop's disposition ledger projection); stripped alongside the other
+   * resource lists, baseline-only because previews share the baseline's provisioned database. */
   d1_databases?: BindingDecl[];
   /** Workers AI binding, injected for the backend. */
   ai?: BindingDecl;

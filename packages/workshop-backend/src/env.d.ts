@@ -141,6 +141,14 @@ declare global {
       // Daily free-tier LLM-call limit (per user). Defaults to DEFAULT_DAILY_LLM_CALL_LIMIT.
       DAILY_LLM_CALL_LIMIT?: string;
 
+      // Optional clone-URL floor credentials. Each is a deployment secret resolved server-side by
+      // its credential reference ("github-token" -> CLONE_GITHUB_TOKEN, "artifacts-token" ->
+      // CLONE_ARTIFACTS_TOKEN); no token is ever accepted in a URL or a chat message. Unset means
+      // public GitHub clones work without one and Cloudflare Artifacts clones refuse with
+      // credential_unavailable.
+      CLONE_GITHUB_TOKEN?: string;
+      CLONE_ARTIFACTS_TOKEN?: string;
+
       // Minimum connected-account balance (USD) to proceed via BYOK. Defaults to
       // MINIMUM_CLOUDFLARE_BALANCE.
       MINIMUM_CLOUDFLARE_BALANCE?: string;

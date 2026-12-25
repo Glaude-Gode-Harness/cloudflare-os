@@ -15,7 +15,7 @@
   },
   "commit": "0000000000000000000000000000000000000000",
   "createdAt": "2026-01-01T00:00:00.000Z",
-  "manifestVersion": 1,
+  "manifestVersion": 2,
   "releaseId": "r000000-fixture",
   "workers": {
     "gatekeeper-cloudflare": {
@@ -1504,6 +1504,11 @@
           "name": "AVATARS",
           "namespace_id": "$KV_AVATARS_ID",
           "type": "kv_namespace"
+        },
+        {
+          "database_name": "$D1_DISPOSITION_DB_ID",
+          "name": "DISPOSITION_DB",
+          "type": "d1_database"
         },
         {
           "bucket_name": "$R2_BLUEPRINT_CONTENT_NAME",

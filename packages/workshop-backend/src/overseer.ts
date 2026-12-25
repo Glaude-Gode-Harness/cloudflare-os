@@ -16,9 +16,15 @@ import {
   type AdminWorkspaceMethod, type AdminWorkspaceView, type AdminWriteAction, type AdminWriteArgs,
   type AdminWriteRecord, type ObserverBindingPathStep,
   type AgentSpawnerEnvEntry, type AgentSpawnerInfo,
-  type ChatAccessRequirement, type ChatAttachmentInfo, type ChatListOptions, type WaitingAsk, type WorkspaceSummary,
+  type ChatAccessRequirement, type ChatAttachmentInfo, type ChatUploadDisposition, type ChatListOptions,
+  type UploadDisposition, type UploadDispositionCounts, type ChatAttachmentUploadOptions,
+  type UploadSecretPatternClass, type DispositionLedgerReconciliation,
+  type CloneArtifactUrlInput, type PublishedWorkspaceArtifact, type PublishArtifactInput,
+  type WorkspaceArtifact, type WorkspaceArtifactContent, type WorkspaceArtifactCounts,
+  type WorkspaceArtifactProducer, type WaitingAsk, type WorkspaceSummary,
   type AdminGrantRecord, type FeedbackReportContext,
 } from "@gadgets/workshop-shared/api";
+import { findWorkspaceArtifactReferences } from "@gadgets/workshop-shared/workspace-artifacts";
 import { applyCodeChange, changedGadgets, codeChangeSerializedSize, composeCodeChange,
   MAX_CODE_CHANGE_SIZE, transformCodeChange, validateCodeChangeContent, validateCodeChangeSchema,
   isGitlinkRef, requireTextFiles, submoduleMessage, type BytesRef, type FileContent,
@@ -63,8 +69,12 @@ import {
   migrateToBranchIndex, migrateToChatIndexes, migrateToCreationSpecs, migrateToFrozenGadgetGrants,
   migrateToGitStorage,
   migrateToHeldStaging, migrateToMultiGadget, migrateToRejectedOrphans, migrateToSpawnerBindings,
-  migrateToWorkpieceTypes,
+  migrateToUploadDispositions, migrateToWorkpieceTypes, migrateToWorkspaceArtifacts,
+  migrateQuarantinedToFlagged, migrateDispositionLedgerBackfill,
 } from "./storage-schema/overseer-migrations";
+import {
+  DispositionProjector, readWorkspaceDispositionReconciliation,
+} from "./disposition-projection";
 import type { Usage } from "@earendil-works/pi-ai";
 import {
   AiModelGatekeeperProps,
@@ -168,6 +178,25 @@ import {
   isAllowedChatAttachmentImageMimeType,
   validateChatAttachmentUpload,
 } from "./chat-attachment-validation";
+import {
+  buildUploadAttachedRecord,
+  buildUploadDeletedRecord,
+  buildUploadIngestRecord,
+  classifyUpload,
+  countUploadDispositions,
+  sanitizeUploadMimeType,
+  sanitizeUploadName,
+  scanUploadText,
+  UploadSecretScanner,
+  uploadDispositionKey,
+  uploadDispositionUploadId,
+  uploadShouldScanForSecrets,
+} from "./chat-upload-dispositions";
+import {
+  buildArtifactRecord, cloneToArtifact, CloneUrlError, countWorkspaceArtifacts, findArtifactRow,
+  parseCloneUrl, producerFromAuthor, publishedArtifact, scanArtifactForSecrets, toWorkspaceArtifact,
+  type CloneCredentialEnv, type CloneFetch,
+} from "./workspace-artifacts";
 import { renderGadgetInBrowser } from "./browser-export";
 import { buildUiBundle } from "./ui-bundle";
 import {
@@ -764,6 +793,11 @@ const ALARM_HANDLER_BUDGET_MS = 10 * 60_000;
 const ALARM_MAX_RETRIES = 6;
 const AGENT_RESUME_MAX_ATTEMPTS = 4;
 
+// How often an idle Overseer's alarm retries the D1 disposition projection and checks
+// completeness (doMaxSeq - D1 MAX(seq)); a lost row stays queued until it lands, and a gap is
+// logged as `disposition.reconciliation.failed`.
+const DISPOSITION_RECONCILE_INTERVAL_MS = 15 * 60_000;
+
 // The agent-authored records Overseer.waitForAgent() returns (see there).
 const WAIT_FOR_AGENT_RESULT_TYPES =
     new Set(["message", "error", "action", "connectionRequest", "webFetchRequest"]);
@@ -1116,6 +1150,9 @@ type ChatStateReaders = {
 class OverseerImpl implements AgentHooks {
   public storage: OverseerStorage;
   readonly logger: ReturnType<typeof createWorkshopLogger>;
+  // Drain for the durable outbox that projects the disposition ledger into D1 (see
+  // disposition-projection.ts); the DO's storage is the system of record.
+  #dispositionProjection: DispositionProjector;
 
   // Identifies this DO instance. Sent to chat subscribers so they can detect a full server
   // restart (see AiChatSubscriber.streamGeneration). A timestamp suffices since a DO won't
@@ -1146,6 +1183,9 @@ class OverseerImpl implements AgentHooks {
   /** The deployment directory this workspace mirrors itself into; a field, like `users`, so tests
    * can replace it. */
   directories: DurableObjectNamespace<UserDirectoryDurableObject>;
+
+  /** The fetch the clone-URL floor uses; a field so tests can inject a fake source. */
+  cloneFetch: CloneFetch = (url, init) => fetch(url, init);
 
   /** Set by removeFromDirectory() so that this instance syncs nothing more; cleared when the
    * workspace is initialised. */
@@ -1214,6 +1254,10 @@ class OverseerImpl implements AgentHooks {
   // True while alarm() runs (see runAlarmTasks); #updateAlarm defers to its end.
   #inAlarmHandler = false;
   #scheduledAlarm: number | null | undefined;
+  // When the disposition-ledger projection is next retried and reconciled (see
+  // reconcileDispositionLedger). Held in memory: on DO start it is due immediately, so the alarm
+  // re-checks as soon as the instance wakes.
+  #dispositionReconcileAt = 0;
 
   // Drains of pending agent calls currently in flight, by chat (see drainPendingAgentCalls).
   #pendingCallDrains = new Map<number, Promise<void>>();
@@ -1538,6 +1582,17 @@ class OverseerImpl implements AgentHooks {
       times.push(this.#agentKeepAliveTime);
     }
 
+    // The disposition projection retries while it has rows queued: a failed D1 write must not wait
+    // for the next mutation. An idle workspace arms nothing, so "no alarm" keeps meaning "no work"
+    // -- the alarm is a signal other suites read (see __tests__/agent-calls.test.ts,
+    // durable-decision-resume.test.ts, unread-state.test.ts, feedback-report-context.test.ts).
+    // The periodic completeness check is not lost: `#dispositionReconcileAt` starts at 0, so the
+    // first alarm that does fire runs reconcileDispositionLedger() and schedules the next one.
+    if ([...this.storage.dispositionOutbox.list({limit: 1})].length > 0) {
+      this.#dispositionReconcileAt ||= Date.now() + 1_000;
+      times.push(this.#dispositionReconcileAt);
+    }
+
     let next = times.length > 0 ? Math.max(notBefore, Math.min(...times)) : null;
     this.#setAlarm(next);
   }
@@ -1601,12 +1656,18 @@ class OverseerImpl implements AgentHooks {
       }
       do {
         this.#resumeInterruptedAgents();
-        let results = await Promise.allSettled([
+        const tasks: Promise<unknown>[] = [
           this.waitForAllAgentsToComplete(),
           this.drainAllPendingAgentCalls(),
           this.deliverDirtyChats(),
           this.deliverUserUpdates(),
-        ]);
+        ];
+        // The scheduled retry + completeness check for the disposition projection. On failure the
+        // alarm is retried by the platform, and the due time stays unadvanced.
+        if (Date.now() >= this.#dispositionReconcileAt) {
+          tasks.push(this.reconcileDispositionLedger());
+        }
+        let results = await Promise.allSettled(tasks);
         for (let result of results) {
           if (result.status === "rejected") throw result.reason;
         }
@@ -2704,6 +2765,12 @@ class OverseerImpl implements AgentHooks {
   constructor(public ctx: DurableObjectState, public env: Cloudflare.Env) {
     this.logger = logger.with({ gadgetId: ctx.id.toString() });
     this.storage = makeOverseerStorage(ctx.storage);
+    this.#dispositionProjection = new DispositionProjector(
+      this.ctx, this.env, this.ctx.id.toString(), this.logger, {
+        listOutbox: () => [...this.storage.dispositionOutbox.list()],
+        deleteOutbox: (seq) => { this.storage.dispositionOutbox.delete(seq); },
+        doMaxSeq: () => this.storage.dispositionProjectionSeq.get(),
+      });
     this.gitCache = new WorkspaceGitCache(this.storage, {
       pull: (gatekeeperId, oids, hints) => this.#pullGitObjects(gatekeeperId, oids, hints),
     }, byteLength => this.#assertRoomForFile(byteLength));
@@ -2810,6 +2877,15 @@ class OverseerImpl implements AgentHooks {
       // Last, through the removal path, once interrupted applies are recorded and the tracking it
       // announces through is installed (see migrateToCreationSpecs).
       migrateToCreationSpecs(this);
+      // The upload disclosure's collection is new, so its migration only stamps the version.
+      migrateToUploadDispositions(this);
+      migrateToWorkspaceArtifacts(this);
+      // The old v0.1 secrets-match rows were `quarantined`; the disposition rename moves them to
+      // `flagged` (identified, still readable, owner notified) in both ledger collections.
+      migrateQuarantinedToFlagged(this);
+      // Backfill the existing ledger rows into the D1 projection once (the DO stays the system
+      // of record). Asynchronous because it writes D1; blockConcurrencyWhile holds requests.
+      await migrateDispositionLedgerBackfill(this);
       if (this.storage.deleting.get() || this.#userUpdatesQueued()) {
         this.#userUpdatesRetryAt = this.#scheduledAlarm ?? Date.now() + 1_000;
         this.#updateAlarm();
@@ -2817,6 +2893,10 @@ class OverseerImpl implements AgentHooks {
     // Resume outside the critical section, before blocked events are delivered. On failure,
     // blockConcurrencyWhile already aborted the object; consume its rejection and retry on wake.
     }).then(() => {
+      // Resume a projection drain left in the durable outbox by a DO reset, and arm the alarm so
+      // the periodic retry/reconciliation runs even for an otherwise idle workspace.
+      this.#dispositionProjection.resume();
+      this.#updateAlarm();
       this.#resumeInterruptedAgents();
       if (this.storage.deleting.get() || this.#userUpdatesQueued()) {
         this.ctx.waitUntil(this.deliverUserUpdates());
@@ -8806,12 +8886,399 @@ class OverseerImpl implements AgentHooks {
     }
   }
 
+  // =======================================================================================
+  // Upload disclosure (see chat-upload-dispositions.ts and ChatUploadDisposition)
+
+  /**
+   * The row written when an upload's bytes land (Overseer.uploadBlob), before any message names
+   * it: `pending`, or `flagged` at once when the content matched a secrets pattern (identified,
+   * still readable, owner notified of its location). Written
+   * in durable storage, so a session abandoned after uploading still leaves the row.
+   */
+  recordChatUploadIngest(input: {
+    uploadId: string; name?: string; mimeType?: string; oid: string; size: number;
+    uploader: AiChatAuthorInfo; secretPatternClass?: UploadSecretPatternClass;
+  }): void {
+    let existing = this.storage.uploadDispositions.get(uploadDispositionKey(input.uploadId));
+    if (existing !== undefined && existing.oid === input.oid &&
+        existing.disposition !== "pending") {
+      // An idempotent retry of the same upload: keep the disposition already recorded.
+      return;
+    }
+    const row = buildUploadIngestRecord({
+      ...input,
+      ...(existing !== undefined ? { uploadedAt: existing.uploadedAt } : {}),
+    });
+    this.writeUploadDisposition(row, existing?.disposition);
+    this.#dispositionProjection.requestDrain();
+  }
+
+  /**
+   * Write one upload ledger row and its durable projection outbox entry in the same DO storage
+   * transaction (seq + row + outbox commit or roll back together). `fromDisposition` is absent only
+   * when the row is created; every later write names the disposition it transitioned from.
+   */
+  writeUploadDisposition(row: ChatUploadDisposition, fromDisposition?: UploadDisposition): void {
+    this.ctx.storage.transactionSync(() => {
+      const seq = (this.storage.dispositionProjectionSeq.get() ?? 0) + 1;
+      this.storage.dispositionProjectionSeq.put(seq);
+      this.storage.uploadDispositions.put(row);
+      this.storage.dispositionOutbox.put({
+        seq,
+        id: row.id,
+        row,
+        ...(fromDisposition !== undefined ? { fromDisposition } : {}),
+        toDisposition: row.disposition,
+        at: row.disposedAt ?? row.uploadedAt,
+        by: row.disposedBy ?? row.uploader,
+        ...(row.reason !== undefined ? { reason: row.reason } : {}),
+      });
+    });
+  }
+
+  /** As writeUploadDisposition, for a published agent artifact. */
+  writeWorkspaceArtifact(row: WorkspaceArtifact, fromDisposition?: UploadDisposition): void {
+    this.ctx.storage.transactionSync(() => {
+      const seq = (this.storage.dispositionProjectionSeq.get() ?? 0) + 1;
+      this.storage.dispositionProjectionSeq.put(seq);
+      this.storage.workspaceArtifacts.put(row);
+      this.storage.dispositionOutbox.put({
+        seq,
+        id: row.id,
+        row,
+        ...(fromDisposition !== undefined ? { fromDisposition } : {}),
+        toDisposition: row.disposition,
+        at: row.disposedAt ?? row.uploadedAt,
+        by: row.disposedBy ?? row.uploader,
+        ...(row.reason !== undefined ? { reason: row.reason } : {}),
+      });
+    });
+  }
+
+  /** The workspace's upload rows, newest upload first, for the bin. */
+  listUploadDispositions(): ChatUploadDisposition[] {
+    return [...this.storage.uploadDispositions.list()].toSorted((a, b) =>
+      b.uploadedAt.localeCompare(a.uploadedAt) || b.id.localeCompare(a.id));
+  }
+
+  /** The disclosure's counts; throws if its invariant does not hold. */
+  uploadDispositionCounts(): UploadDispositionCounts {
+    return countUploadDispositions(this.storage.uploadDispositions.list());
+  }
+
+  /** Schedule a drain of the durable projection outbox (no-op when empty). */
+  requestDispositionProjectionDrain(): void {
+    this.#dispositionProjection.requestDrain();
+  }
+
+  /**
+   * Wait for every outboxed D1 projection transition of this workspace. Rejects if D1 refused one
+   * (the entries stay in the durable outbox); the DO storage remains the system of record.
+   */
+  async flushDispositionProjection(): Promise<void> {
+    await this.#dispositionProjection.flush();
+  }
+
+  /**
+   * Scheduled completeness check (called by the Overseer alarm when due): first retry the durable
+   * outbox forever until it lands, then compare the DO's persisted sequence with D1's MAX(seq).
+   * Logs `disposition.reconciliation.failed` when doMaxSeq - d1MaxSeq > 0 (a missing projected
+   * transition; invariant_holds may still be 1), and `disposition.reconciliation.ahead` when D1 is
+   * ahead (the DO sequence was lost, which must not happen). Throws a failed outbox retry so the
+   * alarm retries. Returns the report for tests.
+   */
+  async reconcileDispositionLedger(): Promise<DispositionLedgerReconciliation> {
+    let retryError: unknown;
+    try {
+      await this.flushDispositionProjection();
+    } catch (error) {
+      retryError = error;
+    }
+    const workspaceId = this.ctx.id.toString();
+    const report = await readWorkspaceDispositionReconciliation(
+      this.env.DISPOSITION_DB, workspaceId, this.storage.dispositionProjectionSeq.get());
+    if (report.seqDiff > 0) {
+      this.logger.error(
+        `disposition ledger projection is missing ${report.seqDiff} sequence(s): ` +
+        `do_max_seq=${report.doMaxSeq}, d1_max_seq=${report.d1MaxSeq}`, {
+          event: "disposition.reconciliation.failed",
+          durableObjectId: workspaceId,
+          oidCount: report.seqDiff,
+        });
+    } else if (report.seqDiff < 0) {
+      this.logger.error(
+        `disposition ledger projection is ahead of the DO sequence: ` +
+        `do_max_seq=${report.doMaxSeq}, d1_max_seq=${report.d1MaxSeq}`, {
+          event: "disposition.reconciliation.ahead",
+          durableObjectId: workspaceId,
+          oidCount: -report.seqDiff,
+        });
+    }
+    if (retryError === undefined) {
+      this.#dispositionReconcileAt = Date.now() + DISPOSITION_RECONCILE_INTERVAL_MS;
+    }
+    if (retryError !== undefined) throw retryError;
+    return report;
+  }
+
+  // =======================================================================================
+  // The unified workspace artifact ledger (uploads + agent artifacts; see workspace-artifacts.ts)
+
+  #allArtifactRows(): ChatUploadDisposition[] {
+    return [
+      ...this.storage.uploadDispositions.list(),
+      ...this.storage.workspaceArtifacts.list(),
+    ];
+  }
+
+  /** Every ledger row (uploads and published artifacts), newest first. */
+  listWorkspaceArtifacts(): WorkspaceArtifact[] {
+    return this.#allArtifactRows().map(toWorkspaceArtifact).toSorted((a, b) =>
+      (b.publishedAt ?? b.uploadedAt).localeCompare(a.publishedAt ?? a.uploadedAt) ||
+      b.id.localeCompare(a.id));
+  }
+
+  /** Resolve one artifact by `workspace://artifact/<id>`, a bare id, or a row key. */
+  resolveWorkspaceArtifact(idOrReference: string): WorkspaceArtifact | undefined {
+    const row = findArtifactRow(this.#allArtifactRows(), idOrReference);
+    return row === undefined ? undefined : toWorkspaceArtifact(row);
+  }
+
+  /** Resolve one artifact and read the bytes stored under its digest. */
+  readWorkspaceArtifact(idOrReference: string): WorkspaceArtifactContent | undefined {
+    const row = findArtifactRow(this.#allArtifactRows(), idOrReference);
+    if (row === undefined) return undefined;
+    const artifact = toWorkspaceArtifact(row);
+    const oid = row.oid ?? row.digest;
+    return { artifact, content: this.gitCache.readBlob(validateGitOid(oid)) };
+  }
+
+  /** The unified ledger's counts; throws if its invariant does not hold. */
+  workspaceArtifactCounts(): WorkspaceArtifactCounts {
+    return countWorkspaceArtifacts(this.#allArtifactRows());
+  }
+
+  /**
+   * Publish bytes as an artifact: write the immutable Git blob, scan text-like content for a
+   * secrets pattern (class only), and write the ledger row with the producer recorded.
+   */
+  publishWorkspaceArtifact(
+    input: PublishArtifactInput, producer: WorkspaceArtifactProducer, author: AiChatAuthorInfo,
+  ): PublishedWorkspaceArtifact {
+    const name = sanitizeUploadName(input.name);
+    const mimeType = sanitizeUploadMimeType(input.mimeType);
+    const path = sanitizeUploadName(input.path) ?? name ?? "artifact";
+    const content = input.content;
+    const oid = this.gitCache.writeBlob(content).oid;
+    const secretPatternClass = scanArtifactForSecrets(
+      { path, ...(name !== undefined ? { name } : {}), mimeType }, content);
+    const artifactId = crypto.randomUUID();
+    const row = buildArtifactRecord({
+      artifactId, path,
+      ...(name !== undefined ? { name } : {}),
+      mimeType, oid, size: content.byteLength, producer, author,
+      ...(input.chatId !== undefined ? { chatId: input.chatId } : {}),
+      ...(secretPatternClass !== undefined ? { secretPatternClass } : {}),
+    });
+    this.writeWorkspaceArtifact(row);
+    this.#dispositionProjection.requestDrain();
+    return publishedArtifact(row);
+  }
+
+  /**
+   * Clone a GitHub or Cloudflare Artifacts Git URL into the workspace with a credential
+   * reference (never the URL's userinfo token), store the archive as an artifact and return
+   * its id + digest. The stored source URL is sanitized.
+   */
+  async cloneWorkspaceArtifactFromUrl(
+    input: CloneArtifactUrlInput, producer: WorkspaceArtifactProducer, author: AiChatAuthorInfo,
+  ): Promise<PublishedWorkspaceArtifact> {
+    const result = await cloneToArtifact(
+      input, producer, author, this.env as unknown as CloneCredentialEnv, this.cloneFetch);
+    const oid = this.gitCache.writeBlob(result.clone.bytes).oid;
+    const row = buildArtifactRecord({
+      artifactId: result.artifactId, path: result.clone.path, name: result.clone.path,
+      mimeType: result.clone.mimeType, oid, size: result.clone.bytes.byteLength,
+      producer, author, source: result.clone.source,
+      ...(input.chatId !== undefined ? { chatId: input.chatId } : {}),
+      ...(result.secretPatternClass !== undefined ? { secretPatternClass: result.secretPatternClass } : {}),
+    });
+    this.writeWorkspaceArtifact(row);
+    this.#dispositionProjection.requestDrain();
+    await this.ctx.storage.sync();
+    return publishedArtifact(row);
+  }
+
+  // AgentHooks: the producer's publish/clone and the consumer's resolve by reference.
+
+  async publishArtifactForAgent(
+    chatId: number, author: AiChatAuthorInfo,
+    input: { path: string; content: string; mimeType?: string },
+  ): Promise<PublishedWorkspaceArtifact> {
+    const content = new TextEncoder().encode(input.content);
+    const published = this.publishWorkspaceArtifact(
+      {
+        path: input.path, content, chatId,
+        ...(input.mimeType !== undefined ? { mimeType: input.mimeType } : {}),
+      },
+      producerFromAuthor(author), author);
+    await this.ctx.storage.sync();
+    return published;
+  }
+
+  async cloneArtifactForAgent(
+    chatId: number, author: AiChatAuthorInfo, input: CloneArtifactUrlInput,
+  ): Promise<PublishedWorkspaceArtifact> {
+    return this.cloneWorkspaceArtifactFromUrl(
+      { ...input, chatId }, producerFromAuthor(author), author);
+  }
+
+  async resolveArtifactForAgent(
+    _chatId: number, reference: string,
+  ): Promise<{ artifact: WorkspaceArtifact; text?: string }> {
+    const resolved = this.readWorkspaceArtifact(reference);
+    if (resolved === undefined) {
+      throw new Error(`Workspace artifact not found: ${reference}`);
+    }
+    const artifact = resolved.artifact;
+    const textLike = artifact.mimeType.startsWith("text/") ||
+      artifact.mimeType === "application/json" || artifact.mimeType === "application/x-ndjson";
+    const text = textLike && resolved.content.byteLength <= 256 * 1024
+      ? new TextDecoder("utf-8", { fatal: false, ignoreBOM: true }).decode(resolved.content)
+      : undefined;
+    return { artifact, ...(text !== undefined ? { text } : {}) };
+  }
+
+  /**
+   * Recognize GitHub and Cloudflare Artifacts clone URLs in a chat message and replace each with
+   * `workspace://artifact/<id>` after cloning it server-side with a credential reference. A URL
+   * carrying credentials is refused (its token is never used or stored); an unsupported host is
+   * left as ordinary text. Returns the rewritten text.
+   */
+  async rewriteCloneUrlsInMessage(
+    message: string, author: AiChatAuthorInfo,
+  ): Promise<string> {
+    if (!/https?:\/\/|git@/i.test(message)) return message;
+    const urls: string[] = [];
+    const pattern = /(?:https?:\/\/|git@)[^\s<>"'`)\]]+/gi;
+    for (const match of message.matchAll(pattern)) {
+      const candidate = match[0].replace(/[.,;:!?]+$/, "");
+      try {
+        // Only supported clone targets are rewritten; other URLs are left untouched.
+        parseCloneUrl(candidate);
+        if (!urls.includes(candidate)) urls.push(candidate);
+      } catch (error) {
+        // A credential-bearing URL on a supported clone host is refused at ingest, so its token
+        // never reaches the chat log or the clone handler.
+        if (error instanceof CloneUrlError && error.code === "credentials_in_url") throw error;
+      }
+    }
+    let rewritten = message;
+    for (const url of urls) {
+      const published = await this.cloneWorkspaceArtifactFromUrl(
+        { url }, producerFromAuthor(author), author);
+      rewritten = rewritten.split(url).join(published.reference);
+    }
+    return rewritten;
+  }
+
+  // The pending upload row a blob-backed handle without an uploadId belongs to: the same
+  // uploader's most recent pending row for that blob. Adopting its upload id as the attachment's
+  // id keeps one row per upload, updated in place, for clients that did not pass an uploadId.
+  #pendingUploadIdForOid(
+      oid: string, uploader: AiChatAuthorInfo | undefined, used: Set<string>): string | undefined {
+    let best: ChatUploadDisposition | undefined;
+    for (let row of this.storage.uploadDispositions.list()) {
+      if (row.disposition !== "pending" || row.oid !== oid) continue;
+      if (uploader !== undefined &&
+          (row.uploader.type !== uploader.type || row.uploader.id !== uploader.id)) continue;
+      let uploadId = uploadDispositionUploadId(row.id);
+      if (used.has(uploadId)) continue;
+      if (best === undefined || row.uploadedAt > best.uploadedAt) best = row;
+    }
+    return best && uploadDispositionUploadId(best.id);
+  }
+
+  // Scan an attachment's bytes for a secrets pattern, when no uploadBlob() row recorded the
+  // answer already (a direct API caller, or an upload whose declared type skipped the scan at
+  // ingest). Returns the class only, never the matched value.
+  #scanAttachmentSecretPattern(attachment: ChatAttachmentRef): UploadSecretPatternClass | undefined {
+    const preliminary = classifyUpload({ name: attachment.name, mimeType: attachment.mimeType });
+    if (!uploadShouldScanForSecrets(preliminary)) return undefined;
+    if (attachment.oid !== undefined) {
+      const reader = this.gitCache.openBlobRef(attachment.oid, attachment.size);
+      const scanner = new UploadSecretScanner();
+      const decoder = new TextDecoder("utf-8", { fatal: false, ignoreBOM: true });
+      const CHUNK_BYTES = 64 * 1024;
+      for (let offset = 0; offset < reader.size; offset += CHUNK_BYTES) {
+        scanner.write(decoder.decode(reader.read(offset, Math.min(CHUNK_BYTES, reader.size - offset)),
+            { stream: true }));
+        if (scanner.patternClass !== undefined) return scanner.patternClass;
+      }
+      scanner.write(decoder.decode());
+      return scanner.patternClass;
+    }
+    const data = this.storage.chatAttachmentContent.get(attachment.id)?.data;
+    if (data === undefined) return undefined;
+    return scanUploadText(
+        new TextDecoder("utf-8", { fatal: false, ignoreBOM: true }).decode(data));
+  }
+
+  // The disposition event for one attachment, inside the commit transaction: update the row
+  // written at upload (or write one for a handle that never uploaded through uploadBlob) to
+  // `kept`, or to `flagged` on a secrets match (kept, still readable, owner notified of its
+  // location). The file is never deleted.
+  #recordUploadDisposition(
+      chatId: number, attachment: ChatAttachmentRef, uploader: AiChatAuthorInfo,
+      legacyData?: Uint8Array): void {
+    let existing = this.storage.uploadDispositions.get(uploadDispositionKey(attachment.id));
+    let secretPatternClass = existing?.secretMatch?.patternClass;
+    if (secretPatternClass === undefined) {
+      // The ingest scan covered every class except image and archive. If the attachment's own
+      // type says it should have been scanned and the row predates/skipped that, scan it now.
+      const wasScannedAtIngest = existing !== undefined &&
+        uploadShouldScanForSecrets(existing.classification);
+      const shouldScan = uploadShouldScanForSecrets(
+        classifyUpload({ name: attachment.name, mimeType: attachment.mimeType }));
+      if (!wasScannedAtIngest && shouldScan) {
+        secretPatternClass = this.#scanAttachmentSecretPattern(attachment);
+      }
+    }
+    let oid = attachment.oid;
+    let digest: string;
+    if (oid !== undefined) {
+      digest = oid;
+    } else {
+      const data = legacyData ?? this.storage.chatAttachmentContent.get(attachment.id)?.data;
+      if (data !== undefined) {
+        oid = gitObjectOid("blob", data);
+        digest = oid;
+      } else if (existing !== undefined) {
+        digest = existing.digest;
+      } else {
+        throw new Error("Upload disposition is missing the upload's content.");
+      }
+    }
+    const row = buildUploadAttachedRecord({
+      ...(existing !== undefined ? { existing } : {}),
+      uploadId: attachment.id, chatId,
+      ...(attachment.name !== undefined ? { name: attachment.name } : {}),
+      ...(attachment.workspacePath !== undefined ? { path: attachment.workspacePath } : {}),
+      mimeType: attachment.mimeType,
+      ...(oid !== undefined ? { oid } : {}),
+      digest, size: attachment.size, uploader,
+      ...(secretPatternClass !== undefined ? { secretPatternClass } : {}),
+    });
+    this.writeUploadDisposition(row, existing?.disposition);
+  }
+
   // Look up the attachments that the client wants to send.
   //
   // Verify uploaded Git blobs and canonicalize their message metadata before publication.
   // Legacy staged handles remain readable during client upgrades.
   canonicalizeChatAttachmentRefs(
     attachments?: ChatAttachmentHandle[],
+    uploader?: AiChatAuthorInfo,
   ): ChatAttachmentRef[] | undefined {
     if (!attachments || attachments.length === 0) return undefined;
     if (attachments.length > MAX_CHAT_ATTACHMENTS_PER_MESSAGE) {
@@ -8829,7 +9296,15 @@ class OverseerImpl implements AgentHooks {
           mimeType: attachment.mimeType, name: attachment.name,
           leadingBytes: reader.read(0, Math.min(reader.size, CHAT_ATTACHMENT_SIGNATURE_BYTES)),
         });
-        result.push({id: crypto.randomUUID(), oid: attachment.oid,
+        // Keep the upload's own id when the client supplied one, so the disposition row written
+        // at upload is the row this attachment updates. Otherwise adopt the pending row for this
+        // blob, when there is one.
+        let id = attachment.uploadId !== undefined
+          ? validateChatAttachmentId(attachment.uploadId)
+          : this.#pendingUploadIdForOid(attachment.oid, uploader, seenIds) ?? crypto.randomUUID();
+        if (seenIds.has(id)) throw new Error("Duplicate chat attachment.");
+        seenIds.add(id);
+        result.push({id, oid: attachment.oid,
           mimeType: upload.mimeType, name: upload.name, size: reader.size});
         continue;
       }
@@ -8854,7 +9329,8 @@ class OverseerImpl implements AgentHooks {
   }
 
   commitChatAttachments(
-      chatId: number, attachments?: ChatAttachmentRef[], workspaceCommitId?: string): void {
+      chatId: number, uploader: AiChatAuthorInfo, attachments?: ChatAttachmentRef[],
+      workspaceCommitId?: string): void {
     for (let attachment of attachments ?? []) {
       let id = validateChatAttachmentId(attachment.id);
       if (attachment.oid !== undefined) {
@@ -8862,6 +9338,7 @@ class OverseerImpl implements AgentHooks {
           type: "committed", chatId, oid: attachment.oid,
           workspacePath: attachment.workspacePath,
         }});
+        this.#recordUploadDisposition(chatId, attachment, uploader);
         continue;
       }
       let content = this.storage.chatAttachmentContent.get(id);
@@ -8892,6 +9369,7 @@ class OverseerImpl implements AgentHooks {
           state: {type: "committed", chatId},
         });
       }
+      this.#recordUploadDisposition(chatId, attachment, uploader, content.data);
     }
   }
 
@@ -10237,6 +10715,13 @@ class OverseerImpl implements AgentHooks {
     if (!message.trim() && !hasAttachments) {
       throw new Error("Cannot send an empty chat message.");
     }
+    // Every artifact a message names must resolve in the workspace ledger, so the consumer can
+    // resolve it by id later; a dangling reference is refused before it enters the chat log.
+    for (const id of findWorkspaceArtifactReferences(message)) {
+      if (this.resolveWorkspaceArtifact(id) === undefined) {
+        throw new Error(`Chat message references workspace artifact ${id}, which does not exist.`);
+      }
+    }
     return {message};
   }
 
@@ -10326,7 +10811,7 @@ class OverseerImpl implements AgentHooks {
       if (scratchWorktree !== undefined) {
         this.#installScratchWorktree(chatId, scratchWorktree);
       }
-      this.commitChatAttachments(chatId, attachments, attachmentSourceCommit);
+      this.commitChatAttachments(chatId, author, attachments, attachmentSourceCommit);
       let messageSequence = this.nextChatSequence(chatId);
       this.storage.chats.put({
         chatId,
@@ -10349,7 +10834,7 @@ class OverseerImpl implements AgentHooks {
     if (scratchWorktree !== undefined) {
       this.#installScratchWorktree(chatId, scratchWorktree);
     }
-    this.commitChatAttachments(chatId, attachments, attachmentSourceCommit);
+    this.commitChatAttachments(chatId, author, attachments, attachmentSourceCommit);
     let messageSequence = this.nextChatSequence(chatId);
     this.storage.chats.put({
       chatId,
@@ -10376,7 +10861,10 @@ class OverseerImpl implements AgentHooks {
       throw new Error("Slash commands cannot include resources, attachments or a focus.");
     }
     this.assertChatModePermitted(mode);
-    let canonicalAttachments = this.canonicalizeChatAttachmentRefs(attachments);
+    let canonicalAttachments = this.canonicalizeChatAttachmentRefs(attachments, userMeta.profile);
+    if (typeof initialMessage === "string") {
+      initialMessage = await this.rewriteCloneUrlsInMessage(initialMessage, userMeta.profile);
+    }
     let prepared = await this.#prepareChatMessage(
         initialMessage, (canonicalAttachments?.length ?? 0) > 0);
 
@@ -10407,6 +10895,8 @@ class OverseerImpl implements AgentHooks {
           chatId, timestamp, userMeta.profile, prepared, capsules, canonicalAttachments, formats,
           focus, scratchWorktree, scratchWorktree?.commitId);
     });
+    // The commit transaction staged any upload transition in the durable outbox; drain it now.
+    this.#dispositionProjection.requestDrain();
 
     if (prepared.message !== undefined && userMeta.aiModel) {
       this.startAgent(chatId, userMeta.aiModel, userMeta.profile, clientUser.id.toString());
@@ -10465,10 +10955,13 @@ class OverseerImpl implements AgentHooks {
     if (typeof message !== "string" && (capsules?.length || attachments?.length || focus)) {
       throw new Error("Slash commands cannot include resources, attachments or a focus.");
     }
-    let canonicalAttachments = this.canonicalizeChatAttachmentRefs(attachments);
+    let canonicalAttachments = this.canonicalizeChatAttachmentRefs(attachments, userMeta.profile);
     this.assertChatNotActive(chatId);
     using _chatMessageReservation = this.reserveChatMessagePreparation(chatId);
     await this.#migrateChatAttachments(chatId);
+    if (typeof message === "string") {
+      message = await this.rewriteCloneUrlsInMessage(message, userMeta.profile);
+    }
     let prepared = await this.#prepareChatMessage(
         message, (canonicalAttachments?.length ?? 0) > 0, chatId);
 
@@ -10522,6 +11015,8 @@ class OverseerImpl implements AgentHooks {
       this.#liveWindowCache.delete(chatId);
       throw error;
     }
+    // The commit transaction staged any upload transition in the durable outbox; drain it now.
+    this.#dispositionProjection.requestDrain();
 
     if (runsAgentTurn && userMeta.aiModel) {
       this.startAgent(chatId, userMeta.aiModel, userMeta.profile, clientUser.id.toString());
@@ -14664,6 +15159,14 @@ export class OverseerDurableObject extends DurableObject<Cloudflare.Env> {
   }
 
   /**
+   * The DO's persisted disposition-projection sequence (the `do_max_seq` in reconciliation). Read
+   * by AdminApi.listDispositionLedgerReconciliation(); the alarm check runs inside the DO itself.
+   */
+  async getDispositionProjectionSeq(): Promise<number> {
+    return this.impl.storage.dispositionProjectionSeq.get();
+  }
+
+  /**
    * `notifyClosed` should be invoked when the return `Overseer` stub is disposed, which is used
    * by AuthenticatedApiImpl.#openWorkspaceInternal() to detect Durable Object disconnects. An
    * open of a workspace that exists, by anyone but the owner, is recorded as a `sharing/v1` `open`.
@@ -15934,6 +16437,8 @@ class OverseerClientInterface extends RpcTarget implements Overseer {
       role: "build",
       defaultGadgetId: this.impl.defaultGadgetId,
       storageBytes: this.impl.reportedStorageBytes(),
+      uploads: this.impl.uploadDispositionCounts(),
+      artifacts: this.impl.workspaceArtifactCounts(),
     };
     if (!this.isOwner) {
       result.owner = await retryOnDoReset(() => this.#owner.whoami(), this.impl.logger);
@@ -15961,6 +16466,8 @@ class OverseerClientInterface extends RpcTarget implements Overseer {
       role: "build",
       defaultGadgetId: this.impl.defaultGadgetId,
       storageBytes: this.impl.reportedStorageBytes(),
+      uploads: this.impl.uploadDispositionCounts(),
+      artifacts: this.impl.workspaceArtifactCounts(),
     };
     if (owner) metadata.owner = owner;
 
@@ -16009,6 +16516,41 @@ class OverseerClientInterface extends RpcTarget implements Overseer {
       metadata.storageBytes = value;
       callback(metadata).catch(unsubscribe);
     };
+    // Recounted for the same reason: subscribers run before the write lands, so the counts are
+    // taken once it has. The bin's count is live through this.
+    let uploadDispositionsChanged = () => {
+      queueMicrotask(() => {
+        let counts = this.impl.uploadDispositionCounts();
+        let previous = metadata.uploads;
+        if (previous !== undefined && previous.pending === counts.pending &&
+            previous.kept === counts.kept && previous.flagged === counts.flagged &&
+            previous.quarantined === counts.quarantined &&
+            previous.deleted === counts.deleted && previous.total === counts.total) return;
+        metadata.uploads = counts;
+        callback(metadata).catch(unsubscribe);
+      });
+    };
+    let uploadDispositionsSubscriber = {
+      add: uploadDispositionsChanged,
+      update: uploadDispositionsChanged,
+      remove: uploadDispositionsChanged,
+    };
+    // The unified ledger's count is live through this: a publish or a chat's deletion changes it.
+    let artifactsChanged = () => {
+      queueMicrotask(() => {
+        let counts = this.impl.workspaceArtifactCounts();
+        let previous = metadata.artifacts;
+        if (previous !== undefined && previous.pending === counts.pending &&
+            previous.kept === counts.kept && previous.flagged === counts.flagged &&
+            previous.quarantined === counts.quarantined &&
+            previous.deleted === counts.deleted && previous.total === counts.total) return;
+        metadata.artifacts = counts;
+        callback(metadata).catch(unsubscribe);
+      });
+    };
+    let artifactsSubscriber = {
+      add: artifactsChanged, update: artifactsChanged, remove: artifactsChanged,
+    };
 
     let unsubscribe = () => {
       this.impl.storage.title.unsubscribe(titleSubscriber);
@@ -16016,6 +16558,8 @@ class OverseerClientInterface extends RpcTarget implements Overseer {
       this.impl.storage.containsRestrictedData.unsubscribe(restrictedDataSubscriber);
       this.impl.storage.ownerInvitesOnly.unsubscribe(ownerInvitesOnlySubscriber);
       this.impl.storage.actions.unsubscribe(actionsSubscriber);
+      this.impl.storage.uploadDispositions.unsubscribe(uploadDispositionsSubscriber);
+      this.impl.storage.workspaceArtifacts.unsubscribe(artifactsSubscriber);
       this.impl.storageBytesSubscribers.delete(storageSubscriber);
       callback[Symbol.dispose]();
     };
@@ -16025,6 +16569,8 @@ class OverseerClientInterface extends RpcTarget implements Overseer {
     this.impl.storage.containsRestrictedData.subscribe(restrictedDataSubscriber);
     this.impl.storage.ownerInvitesOnly.subscribe(ownerInvitesOnlySubscriber);
     this.impl.storage.actions.subscribe(actionsSubscriber);
+    this.impl.storage.uploadDispositions.subscribe(uploadDispositionsSubscriber);
+    this.impl.storage.workspaceArtifacts.subscribe(artifactsSubscriber);
     this.impl.storageBytesSubscribers.add(storageSubscriber);
 
     callback(metadata).catch(unsubscribe);
@@ -17016,11 +17562,54 @@ class OverseerClientInterface extends RpcTarget implements Overseer {
     return this.impl.listSlashCommands();
   }
 
-  async uploadBlob(content: Uint8Array | {stream: ReadableStream<Uint8Array>, byteLength: number})
-      : Promise<string> {
-    const {oid} = content instanceof Uint8Array
-      ? this.impl.gitCache.writeBlob(content)
-      : await this.impl.gitCache.writeBlobStream(content.stream, content.byteLength);
+  async uploadBlob(content: Uint8Array | {stream: ReadableStream<Uint8Array>, byteLength: number},
+                   options?: ChatAttachmentUploadOptions): Promise<string> {
+    const uploadId = options?.uploadId === undefined
+      ? crypto.randomUUID() : validateChatAttachmentId(options.uploadId);
+    const uploader = await this.#getClientProfile();
+    const name = sanitizeUploadName(options?.name);
+    const mimeType = sanitizeUploadMimeType(options?.mimeType);
+    const preliminary = classifyUpload({ name, mimeType });
+    const shouldScan = uploadShouldScanForSecrets(preliminary);
+    const scanner = new UploadSecretScanner();
+    let patternClass: UploadSecretPatternClass | undefined;
+    let oid: string;
+    let size: number;
+    if (content instanceof Uint8Array) {
+      size = content.byteLength;
+      // A NUL byte means binary content: not decoded as text, so not secrets-scanned.
+      if (shouldScan && !content.includes(0)) {
+        patternClass = scanUploadText(
+            new TextDecoder("utf-8", { fatal: false, ignoreBOM: true }).decode(content));
+      }
+      oid = this.impl.gitCache.writeBlob(content).oid;
+    } else {
+      size = content.byteLength;
+      let stream = content.stream;
+      if (shouldScan) {
+        const decoder = new TextDecoder("utf-8", { fatal: false, ignoreBOM: true });
+        stream = stream.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+          transform(chunk, controller) {
+            scanner.write(decoder.decode(chunk, { stream: true }));
+            controller.enqueue(chunk);
+          },
+          flush() {
+            scanner.write(decoder.decode());
+          },
+        }));
+      }
+      oid = (await this.impl.gitCache.writeBlobStream(stream, content.byteLength)).oid;
+      patternClass = scanner.patternClass;
+    }
+    // The upload-disclosure row is written when the bytes land: an abandoned session still
+    // leaves it. A secrets match is flagged here, at once (kept, still readable, owner notified
+    // of its location), and the file is never deleted.
+    this.impl.recordChatUploadIngest({
+      uploadId,
+      ...(name !== undefined ? { name } : {}),
+      mimeType, oid, size, uploader,
+      ...(patternClass !== undefined ? { secretPatternClass: patternClass } : {}),
+    });
     await this.impl.ctx.storage.sync();
     return oid;
   }
@@ -17042,6 +17631,40 @@ class OverseerClientInterface extends RpcTarget implements Overseer {
       if (ref) return chatAttachmentInfo(ref, msg.sequence);
     }
     return undefined;
+  }
+
+  // The workspace's upload-disclosure rows: what the bin lists, one click from its count. A
+  // flagged (or quarantined) row names the secrets pattern class, never the value. Not for "use"
+  // sessions.
+  async listUploadDispositions(): Promise<ChatUploadDisposition[]> {
+    return this.impl.listUploadDispositions();
+  }
+
+  // The unified workspace artifact ledger (uploads + published artifacts) and its resolve/read
+  // paths. A chat message names an artifact with `workspace://artifact/<id>`; the consumer
+  // resolves it here, never by fetching a URL. Not for "use" sessions.
+  async publishArtifact(input: PublishArtifactInput): Promise<PublishedWorkspaceArtifact> {
+    const author = await this.#getClientProfile();
+    const published = this.impl.publishWorkspaceArtifact(input, producerFromAuthor(author), author);
+    await this.impl.ctx.storage.sync();
+    return published;
+  }
+
+  async cloneArtifactFromUrl(input: CloneArtifactUrlInput): Promise<PublishedWorkspaceArtifact> {
+    const author = await this.#getClientProfile();
+    return this.impl.cloneWorkspaceArtifactFromUrl(input, producerFromAuthor(author), author);
+  }
+
+  async resolveArtifact(idOrReference: string): Promise<WorkspaceArtifact | undefined> {
+    return this.impl.resolveWorkspaceArtifact(idOrReference);
+  }
+
+  async readArtifact(idOrReference: string): Promise<WorkspaceArtifactContent | undefined> {
+    return this.impl.readWorkspaceArtifact(idOrReference);
+  }
+
+  async listWorkspaceArtifacts(): Promise<WorkspaceArtifact[]> {
+    return this.impl.listWorkspaceArtifacts();
   }
 
   // Existing clients page by compaction checkpoint. Bounded UI reads can cross those boundaries:
@@ -17219,6 +17842,10 @@ class OverseerClientInterface extends RpcTarget implements Overseer {
     // A steer runs on the running turn's model, so it is queued before the sender's model is
     // looked up: a collaborator need not have that model.
     let author = await this.#getClientProfile();
+    // A clone URL is recognized before it reaches the queue, so a steer never stores a token URL.
+    if (typeof message === "string") {
+      message = await this.impl.rewriteCloneUrlsInMessage(message, author);
+    }
     if (this.impl.steerRunningTurn(chatId, this.clientUserId, author, message, options)) {
       return;
     }
@@ -17308,6 +17935,8 @@ class OverseerClientInterface extends RpcTarget implements Overseer {
 
     // Delete the chat's messages and the attachment content referenced by them. Attachment metadata
     // is canonical in each message's ChatAttachmentRef, so no separate attachment index is needed.
+    // The upload disclosure rows are kept, marked deleted: a file cannot leave the system without
+    // a row saying so.
     this.impl.ctx.storage.transactionSync(() => {
       for (let msg of this.impl.storage.chats.list({prefix: chatKeyPrefix(chatId)})) {
         if (msg.type === "message") {
@@ -17320,7 +17949,16 @@ class OverseerClientInterface extends RpcTarget implements Overseer {
         }
         this.impl.storage.chats.deleteRecord(msg);
       }
+      for (let record of Array.from(this.impl.storage.uploadDispositions.list())) {
+        if (record.chatId === chatId) {
+          this.impl.writeUploadDisposition(
+            buildUploadDeletedRecord(record, discarding), record.disposition);
+        }
+      }
     });
+    // Project the deletions after the transaction commits (the outbox entries rolled back with it
+    // if it failed).
+    this.impl.requestDispositionProjectionDrain();
 
     // Clean up agentCallbackArgs for this chat, and any calls to its agent not yet delivered.
     for (let entry of this.impl.storage.agentCallbackArgs.list(
@@ -17957,8 +18595,8 @@ class UseOverseerInterface extends RpcTarget implements Overseer {
                         _modelId: string | null, _options?: ChatMessageOptions): Promise<void> {
     this.#deny();
   }
-  async uploadBlob(_content: Uint8Array | {stream: ReadableStream<Uint8Array>, byteLength: number})
-      : Promise<string> {
+  async uploadBlob(_content: Uint8Array | {stream: ReadableStream<Uint8Array>, byteLength: number},
+                   _options?: ChatAttachmentUploadOptions): Promise<string> {
     this.#deny();
   }
   async readBlob(_oid: string): Promise<ReadableStream<Uint8Array>> { this.#deny(); }
@@ -17966,6 +18604,20 @@ class UseOverseerInterface extends RpcTarget implements Overseer {
   async getChatAttachment(_chatId: number, _id: string): Promise<ChatAttachmentInfo | undefined> {
     this.#deny();
   }
+  async listUploadDispositions(): Promise<ChatUploadDisposition[]> { this.#deny(); }
+  async publishArtifact(_input: PublishArtifactInput): Promise<PublishedWorkspaceArtifact> {
+    this.#deny();
+  }
+  async cloneArtifactFromUrl(_input: CloneArtifactUrlInput): Promise<PublishedWorkspaceArtifact> {
+    this.#deny();
+  }
+  async resolveArtifact(_idOrReference: string): Promise<WorkspaceArtifact | undefined> {
+    this.#deny();
+  }
+  async readArtifact(_idOrReference: string): Promise<WorkspaceArtifactContent | undefined> {
+    this.#deny();
+  }
+  async listWorkspaceArtifacts(): Promise<WorkspaceArtifact[]> { this.#deny(); }
   async setChatTitle(_chatId: number, _title: string): Promise<void> { this.#deny(); }
   async setChatMode(_chatId: number, _mode: ChatMode): Promise<void> { this.#deny(); }
   async mergeChanges(_chatId: number, _options?: MergeChangesOptions)

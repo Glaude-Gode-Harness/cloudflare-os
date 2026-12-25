@@ -76,12 +76,16 @@ export const useComposerAttachments = ({
       uploadsRef.current.set(id, upload);
       const stream = blob.stream()
         .pipeThrough(new TransformStream<Uint8Array, Uint8Array>(), { signal: upload.signal });
-      const oid = await overseer.uploadBlob({ stream, byteLength: blob.size })
-        .finally(() => uploadsRef.current.delete(id));
+      // The upload's id and display metadata travel with the bytes: the workspace records the
+      // upload's disclosure row at ingest, and the attachment later updates that row in place.
+      const oid = await overseer.uploadBlob(
+        { stream, byteLength: blob.size },
+        { uploadId: id, ...(name !== undefined ? { name } : {}), mimeType },
+      ).finally(() => uploadsRef.current.delete(id));
       if (!mountedRef.current || !attachmentsRef.current.some((item) => item.id === id)) {
         return;
       }
-      const ref: ChatAttachmentHandle = {oid, mimeType, name};
+      const ref: ChatAttachmentHandle = {oid, mimeType, name, uploadId: id};
       updateAttachments((current) => current.map((item) =>
         item.id === id ? { ...item, uploadState: "ready", ref } : item));
     } catch (error) {
