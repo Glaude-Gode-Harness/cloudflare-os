@@ -11,6 +11,34 @@ This document is the API proposal the [write-gatekeeper skill](../.agents/skills
 asks for before implementation (Phase 1, step 3: "STOP — present API for review"). Nothing is
 implemented until the open questions at the end are answered.
 
+## Revision after reading `Glaude-Gode-Harness/AI-OS-Governance`
+
+The first draft above assumed the watchdog would be *built* here. Reading the governance repository
+changes that: the authority already exists, and re-implementing it here is the parallel workflow this
+plan set out to avoid.
+
+What is already deployed in the same Cloudflare account (`6ebd6fd4…`):
+
+- **`race-team-findings`** — the Host. D1 `race-team-findings` with 48 migrations, the 416 governance
+  rules (`governance_rules`), `memory_settings` / `memory_requests` / `memory_events` behind
+  `handleMemoryApi` and `handleWatchdogApi`, approval routing with plan envelopes, decisions and
+  receipts, and `watchdog_relay_messages` for agent ↔ watchdog conversations.
+- **`race-team-mcp-auth`** — OAuth 2.1 for the Host's `/mcp` surface.
+- **`platform-economics-bi`** — the BI knowledge graph, read through `/api/bi/read/*`.
+
+So `packages/gatekeeper-watchdog` is a **client**, not an authority: it fronts the Host's API for
+agents and gadgets in the Workshop, and the rules, roles and receipts stay in the governance D1.
+That keeps one implementation of the rules, one place they are versioned, and one deploy each.
+
+The narrow surface it should expose, in place of the wide API sketched below:
+
+- `requestOperation(...)` → Host approval request, routed by the existing policy
+- `getDecision(id)` / `listPending()` → what waits on a person
+- `getReceipt(ref)` → the receipted proof of what happened
+- `getChainOfWork(project)` → verdict/state read from the board and work record
+- `listRules(document)` / `explainRule(id)` → the 416 rules, read-only
+- **not** `setMode` / `setStrictness` — Host-only writes, refused here; the Supervisor keeps them
+
 ## Why a gatekeeper, and why ambient
 
 The agent-facing half of a watchdog is a gatekeeper in this codebase's terms: a vendor entrypoint, a
