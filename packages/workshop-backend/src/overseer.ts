@@ -1582,10 +1582,16 @@ class OverseerImpl implements AgentHooks {
       times.push(this.#agentKeepAliveTime);
     }
 
-    // The disposition projection retries and reconciliation run on a schedule, even when the
-    // workspace has no other alarm work: a failed D1 write must not wait for the next mutation.
-    this.#dispositionReconcileAt ||= Date.now() + DISPOSITION_RECONCILE_INTERVAL_MS;
-    times.push(this.#dispositionReconcileAt);
+    // The disposition projection retries while it has rows queued: a failed D1 write must not wait
+    // for the next mutation. An idle workspace arms nothing, so "no alarm" keeps meaning "no work"
+    // -- the alarm is a signal other suites read (see __tests__/agent-calls.test.ts,
+    // durable-decision-resume.test.ts, unread-state.test.ts, feedback-report-context.test.ts).
+    // The periodic completeness check is not lost: `#dispositionReconcileAt` starts at 0, so the
+    // first alarm that does fire runs reconcileDispositionLedger() and schedules the next one.
+    if ([...this.storage.dispositionOutbox.list({limit: 1})].length > 0) {
+      this.#dispositionReconcileAt ||= Date.now() + 1_000;
+      times.push(this.#dispositionReconcileAt);
+    }
 
     let next = times.length > 0 ? Math.max(notBefore, Math.min(...times)) : null;
     this.#setAlarm(next);
