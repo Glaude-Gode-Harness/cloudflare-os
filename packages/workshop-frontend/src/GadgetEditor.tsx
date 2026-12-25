@@ -87,6 +87,7 @@ import { logRpcFailure } from './rpcErrors'
 import TopBarNotice from './TopBarNotice'
 import { ExpiredGatekeepersButton } from './components/ExpiredAccountsProvider'
 import { WorkspaceStorageBanner } from './features/workspace-storage/WorkspaceStorageBanner'
+import { UploadBin } from './features/upload-disclosure/UploadBin'
 import { WorkspaceStorageIndicator } from './features/workspace-storage/WorkspaceStorageIndicator'
 import { WorkshopButton, WorkshopIconButton, WorkshopInput } from './components/WorkshopControls'
 import { useActionEntries, useActions } from './useActions'
@@ -2197,6 +2198,7 @@ export default function GadgetEditor() {
 
         </div>
         <div className="ml-1 flex shrink-0 items-center gap-2">
+          <UploadBin overseer={overseer.stub} counts={metadata.artifacts} />
           {metadata.storageBytes !== undefined && (
             <WorkspaceStorageIndicator storageBytes={metadata.storageBytes} />
           )}
@@ -2250,6 +2252,7 @@ export default function GadgetEditor() {
             <span className="ml-1.5 h-1.5 w-1.5 rounded-full bg-kumo-brand" />
           )}
         </button>
+        <UploadBin overseer={overseer.stub} counts={metadata.uploads} />
         <DropdownMenu>
           <DropdownMenu.Trigger
             render={

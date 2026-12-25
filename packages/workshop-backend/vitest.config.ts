@@ -7,22 +7,23 @@ import { COMPATIBILITY_DATE } from '@gadgets/scripts/worker-config'
 import capnwebValidate from 'capnweb-validate/vite'
 
 // Wrangler ships `*.txt` imports as Text modules (its default module rules; see
-// src/text-modules.d.ts), but this config drives the pool from inline miniflare settings, and
-// vite's own fallback would resolve them as asset URLs. Mirror the Text-module behavior so code
-// under test (e.g. describeBinding's worktree-binding.txt) sees the real content. Like wrangler,
-// match on the *import path*: resolving here keeps vite from realpathing the id, which for a
-// symlinked .txt (the binding .txts are symlinks to their .d.ts) would dodge the load hook
+// src/text-modules.d.ts), and Wrangler also declares `*.sql` as text in worker-configuration.d.ts.
+// This config drives the pool from inline miniflare settings, and vite's own fallback would
+// resolve them as asset URLs. Mirror the Text-module behavior for both so code under test (e.g.
+// describeBinding's worktree-binding.txt) and the D1 migration test see the real content. Like
+// wrangler, match on the *import path*: resolving here keeps vite from realpathing the id, which
+// for a symlinked .txt (the binding .txts are symlinks to their .d.ts) would dodge the load hook
 // below and fall through to the TypeScript pipeline.
 const textModules: Plugin = {
   name: 'text-modules',
   enforce: 'pre',
   resolveId(source, importer) {
-    if (source.endsWith('.txt') && importer !== undefined) {
+    if ((source.endsWith('.txt') || source.endsWith('.sql')) && importer !== undefined) {
       return path.resolve(path.dirname(importer), source)
     }
   },
   load(id) {
-    if (id.endsWith('.txt')) {
+    if (id.endsWith('.txt') || id.endsWith('.sql')) {
       return `export default ${JSON.stringify(readFileSync(id, 'utf-8'))};`
     }
   },
@@ -97,6 +98,9 @@ export default defineConfig({
         },
         // The overseer loads gadget code through this, so a test can run a real gadget facet.
         workerLoaders: { LOADER: {} },
+        // The disposition ledger's D1 projection (see src/disposition-projection.ts). The test
+        // setup file applies migrations/0001_disposition_ledger.sql to it.
+        d1Databases: ['DISPOSITION_DB'],
         // Where a blueprint's content is published to and read back from, and where the images
         // of feedback reports are kept.
         r2Buckets: ['BLUEPRINT_CONTENT', 'FEEDBACK_IMAGES'],
@@ -129,7 +133,9 @@ export default defineConfig({
     // read, and the pool's WebSocket rejects the larger cached modules (1009, "Message is too
     // large"). Vite+ already caches the whole test task.
     fsModuleCache: false,
-    // Asserts the pool actually started, rather than trusting a green run to mean workerd.
-    setupFiles: ['@gadgets/scripts/assert-workerd'],
+    // Asserts the pool actually started, rather than trusting a green run to mean workerd; then
+    // applies the D1 projection's schema for every suite (the Worker's real schema applies via
+    // `wrangler d1 migrations apply`, not at runtime).
+    setupFiles: ['@gadgets/scripts/assert-workerd', './__tests__/setup-disposition-db.ts'],
   },
 })

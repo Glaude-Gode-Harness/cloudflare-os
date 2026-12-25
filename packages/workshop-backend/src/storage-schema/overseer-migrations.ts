@@ -23,13 +23,14 @@ import { retryOnDoReset } from "../do-retry";
 import { commitIdentityForAuthor, type WorkspaceGitCache } from "../git-cache";
 import type { createWorkshopLogger } from "../observability";
 import type { UserDurableObject } from "../user";
+import { applyDispositionProjectionEntry } from "../disposition-projection";
 
 /**
  * The current storage schema version: the one the last migration below stamps, and the one a
  * new workspace is born at (so it has nothing to migrate). The migrations themselves name
  * their versions literally, since each one's source and target are fixed for good.
  */
-export const OVERSEER_STORAGE_VERSION = 12;
+export const OVERSEER_STORAGE_VERSION = 16;
 
 /**
  * The most chat messages that migrateToBlueprintUpstreams() reads, over all of a workspace's
@@ -48,6 +49,9 @@ export interface OverseerMigrationHost {
 
   /** The workspace's storage. */
   storage: OverseerStorage;
+
+  /** The Worker env, for the D1 projection the storage version-16 migration backfills. */
+  env: Cloudflare.Env;
 
   /** The workspace's git store, which receives the commits the git migration writes. */
   gitCache: WorkspaceGitCache;
@@ -584,4 +588,99 @@ export function migrateToCreationSpecs(host: OverseerMigrationHost): void {
     });
   }
   host.storage.version.put(12);
+}
+
+/**
+ * Version 12 -> 13: the upload disclosure's `uploadDispositions` collection exists. A new
+ * collection starts empty, so there is nothing to convert. Uploads made before this version have
+ * no disposition row: the disclosure is written when an upload's bytes land, and no earlier
+ * upload recorded what it was or that it existed.
+ */
+export function migrateToUploadDispositions(host: OverseerMigrationHost): void {
+  if (host.storage.version.get() !== 12) return;
+  host.storage.version.put(13);
+  host.logger.info("enabled the upload disclosure", {
+    event: "storage.migration.upload-dispositions.completed",
+  });
+}
+
+/**
+ * Version 13 -> 14: the agent-artifact half of the unified ledger (`workspaceArtifacts`) exists.
+ * A new collection starts empty; uploads keep their own `uploadDispositions` rows and are read
+ * through the same unified view (`listWorkspaceArtifacts()`). There is nothing to convert.
+ */
+export function migrateToWorkspaceArtifacts(host: OverseerMigrationHost): void {
+  if (host.storage.version.get() !== 13) return;
+  host.storage.version.put(14);
+  host.logger.info("enabled workspace artifacts", {
+    event: "storage.migration.workspace-artifacts.completed",
+  });
+}
+
+/**
+ * Version 14 -> 15: the owner's decision distinguishes `flagged` (identified, still readable,
+ * owner notified) from `quarantined` (moved, read restricted). The v0.1 code emitted `quarantined`
+ * for a secrets match, which was always the flag state, so every stored `quarantined` row in both
+ * `uploadDispositions` and `workspaceArtifacts` becomes `flagged`. Nothing else about a row
+ * changes; no row is deleted.
+ */
+export function migrateQuarantinedToFlagged(host: OverseerMigrationHost): void {
+  if (host.storage.version.get() !== 14) return;
+  host.ctx.storage.transactionSync(() => {
+    for (let record of Array.from(host.storage.uploadDispositions.list())) {
+      if (record.disposition === "quarantined") {
+        host.storage.uploadDispositions.put({ ...record, disposition: "flagged" });
+      }
+    }
+    for (let record of Array.from(host.storage.workspaceArtifacts.list())) {
+      if (record.disposition === "quarantined") {
+        host.storage.workspaceArtifacts.put({ ...record, disposition: "flagged" });
+      }
+    }
+    host.storage.version.put(15);
+  });
+  host.logger.info("renamed the old v0.1 quarantine disposition to flagged", {
+    event: "storage.migration.flagged-disposition.completed",
+  });
+}
+
+/**
+ * Version 15 -> 16: backfill the existing Durable Object ledger rows (`uploadDispositions` +
+ * `workspaceArtifacts`) into the D1 projection (see disposition-projection.ts and
+ * migrations/0001_disposition_ledger.sql + migrations/0002_disposition_ledger_reconciliation.sql).
+ * Each existing row is stamped with a sequence (1..N) and gets its creation disposition_event
+ * (`from_disposition` NULL); the DO's persisted `dispositionProjectionSeq` takes N so later
+ * transitions continue the sequence rather than restarting at 1. The backfill runs once (the
+ * version stamp is its guard); a later lost row stays in the durable DO outbox and is retried by
+ * the projector and the Overseer alarm forever. Idempotent if the migration is retried before the
+ * version stamp (row upsert by id, event INSERT OR IGNORE by workspace+seq). The DO storage
+ * remains the system of record; the D1 schema must already be applied (wrangler d1 migrations
+ * apply).
+ */
+export async function migrateDispositionLedgerBackfill(host: OverseerMigrationHost): Promise<void> {
+  if (host.storage.version.get() !== 15) return;
+  const workspaceId = host.ctx.id.toString();
+  const rows = [
+    ...host.storage.uploadDispositions.list(),
+    ...host.storage.workspaceArtifacts.list(),
+  ];
+  let seq = 0;
+  for (const row of rows) {
+    seq++;
+    await applyDispositionProjectionEntry(host.env.DISPOSITION_DB, workspaceId, {
+      seq,
+      id: row.id,
+      row,
+      toDisposition: row.disposition,
+      at: row.disposedAt ?? row.uploadedAt,
+      by: row.disposedBy ?? row.uploader,
+      ...(row.reason !== undefined ? { reason: row.reason } : {}),
+    });
+  }
+  host.storage.dispositionProjectionSeq.put(seq);
+  host.storage.version.put(16);
+  host.logger.info("backfilled the disposition ledger into the D1 projection", {
+    event: "storage.migration.disposition-ledger.completed",
+    oidCount: rows.length,
+  });
 }

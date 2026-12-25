@@ -1,4 +1,4 @@
-import { AGENT_SPAWNER_CONNECTION_ID, AI_MODEL_CONNECTION_ID, AiChatMessage, AiChatAuthorInfo, AiToolCall, AiChatMessageBody, AiChatStreamEvent, AlwaysAvailableResource, BlueprintBinding, BlueprintMerge, BlueprintOutput, ChatGadgetPinRecord, MainlineMergeGadget, WorkpieceId, type AiModelConfig, isTextLikeAttachmentMimeType, validateBindingName } from '@gadgets/workshop-shared/api';
+import { AGENT_SPAWNER_CONNECTION_ID, AI_MODEL_CONNECTION_ID, AiChatMessage, AiChatAuthorInfo, AiToolCall, AiChatMessageBody, AiChatStreamEvent, AlwaysAvailableResource, BlueprintBinding, BlueprintMerge, BlueprintOutput, ChatGadgetPinRecord, MainlineMergeGadget, WorkpieceId, type AiModelConfig, isTextLikeAttachmentMimeType, validateBindingName, type WorkspaceArtifact, type PublishedWorkspaceArtifact, type CloneArtifactUrlInput } from '@gadgets/workshop-shared/api';
 import { applyCodeChange, codeChangeSerializedSize, isGitlinkRef, MAX_CODE_CHANGE_SIZE, replaceSpanChange, validateCodeChangeSchema,
   validateCodeChangeContent, type FileContent, type CodeContent, type CodeChange,
   type FileChange } from '@gadgets/workshop-shared/code-change';
@@ -670,6 +670,25 @@ export interface AgentHooks {
   /** A random string that belongs to this workspace and never changes. */
   getPromptCacheSalt(): string;
 
+  // Workspace artifact hooks: the producer publishes / clones, the consumer resolves by id.
+
+  /** Publish text bytes as a workspace artifact with this agent as producer. */
+  publishArtifactForAgent(chatId: number, author: AiChatAuthorInfo,
+      input: { path: string; content: string; mimeType?: string }): Promise<PublishedWorkspaceArtifact>;
+
+  /** Clone a GitHub or Cloudflare Artifacts Git URL with a credential reference into an artifact. */
+  cloneArtifactForAgent(chatId: number, author: AiChatAuthorInfo,
+      input: CloneArtifactUrlInput): Promise<PublishedWorkspaceArtifact>;
+
+  /**
+   * Resolve one workspace artifact by its reference (`workspace://artifact/<id>`) or id, with
+   * its text content when the artifact is text-like. The consumer reads by id, never by URL.
+   */
+  resolveArtifactForAgent(chatId: number, reference: string): Promise<{
+    artifact: WorkspaceArtifact;
+    text?: string;
+  }>;
+
   /**
    * Connection-request hooks for the agent.
    *
@@ -1193,6 +1212,9 @@ let SPAWNED_AGENT_TOOLS = [
   "observeUserChanges",
   "describeBinding",
   "executeCode",
+  "publishArtifact",
+  "cloneArtifact",
+  "resolveArtifact",
 ] as const;
 
 // How the task reaches an agent spawned with spawn(): as the chat's first message.
@@ -1581,6 +1603,18 @@ The 'env' object contains this chat's named bindings:
 * Each worktree you create with \`createWorktree\`, under the name you chose.
 
 ${EXECUTE_CODE_SELF_PARAM}
+`.trim();
+
+let PUBLISH_ARTIFACT_TOOL_DESCRIPTION = `
+Publish a text artifact into the workspace storage under an id + digest, so a user or another agent can consume it by reference. \`path\` names it; \`content\` is its UTF-8 text; \`mimeType\` is optional. Returns the artifact id, digest and the \`workspace://artifact/<id>\` reference to put in a chat message. A consumer resolves that reference by id (never by a URL, a clone, a terminal or a token). A secrets pattern in the content is flagged and recorded by pattern class only; the artifact is kept and still readable, never deleted.
+`.trim();
+
+let CLONE_ARTIFACT_TOOL_DESCRIPTION = `
+Clone a GitHub or Cloudflare Artifacts Git repository into the workspace as one artifact. Pass a supported URL — \`https://github.com/<owner>/<repo>\`, \`git@github.com:<owner>/<repo>\`, or \`https://<account>.artifacts.cloudflare.net/git/<namespace>/<repo>.git\` — and, when the source needs one, a credential reference name such as \`github-token\` or \`artifacts-token\`; NEVER pass a token, and a URL carrying credentials is refused. The server resolves the referenced credential and clones; the returned \`workspace://artifact/<id>\` reference (id + digest) is what another agent or the user consumes. This is the near-term floor for a Git repository: prefer \`resolveArtifact\` on an existing artifact reference when one is already in the workspace.
+`.trim();
+
+let RESOLVE_ARTIFACT_TOOL_DESCRIPTION = `
+Resolve a workspace artifact by its \`workspace://artifact/<id>\` reference or bare id, returning its metadata (path, digest, producer, classification, disposition, location) and, when the artifact is text-like, its content. Use this when a user message or another agent names a workspace artifact; never fetch it from a URL.
 `.trim();
 
 let LIST_CONNECTABLE_RESOURCES_TOOL_DESCRIPTION = `
@@ -4407,6 +4441,116 @@ async function runAgentPass(
           toolCallNotes.set(toolCallId, {
             error: toolErrorText(error)
           });
+          throw error;
+        }
+      }
+    }),
+
+    publishArtifact: defineTool({
+      name: "publishArtifact",
+      label: "Publish artifact",
+      description: PUBLISH_ARTIFACT_TOOL_DESCRIPTION,
+      parameters: Type.Object({
+        path: Type.String({description: "The artifact's path or display name in the workspace."}),
+        content: Type.String({description: "The artifact content as UTF-8 text."}),
+        mimeType: Type.Optional(Type.String({
+          description: "Declared MIME type; inferred from the path when omitted.",
+        })),
+      }),
+      execute: async (toolCallId, {path, content, mimeType}) => {
+        try {
+          let published = await hooks.publishArtifactForAgent(chatId, author, {
+            path, content, ...(mimeType !== undefined ? {mimeType} : {}),
+          });
+          let output = JSON.stringify({
+            id: published.artifact.id,
+            digest: published.artifact.digest,
+            path: published.artifact.path,
+            reference: published.reference,
+            classification: published.artifact.classification,
+            disposition: published.artifact.disposition,
+          });
+          return toolResult(output, {output});
+        } catch (error) {
+          toolCallNotes.set(toolCallId, {error: toolErrorText(error)});
+          throw error;
+        }
+      }
+    }),
+
+    cloneArtifact: defineTool({
+      name: "cloneArtifact",
+      label: "Clone Git repository as artifact",
+      description: CLONE_ARTIFACT_TOOL_DESCRIPTION,
+      parameters: Type.Object({
+        url: Type.String({
+          description: "A GitHub or Cloudflare Artifacts Git URL; never include credentials.",
+        }),
+        credentialRef: Type.Optional(Type.String({
+          description: "Credential reference name (e.g. 'github-token', 'artifacts-token'), never a token.",
+        })),
+        ref: Type.Optional(Type.String({
+          description: "Branch, tag or commit to clone; the source's default when omitted.",
+        })),
+      }),
+      execute: async (toolCallId, {url, credentialRef, ref}) => {
+        try {
+          let published = await hooks.cloneArtifactForAgent(chatId, author, {
+            url,
+            ...(credentialRef !== undefined ? {credentialRef} : {}),
+            ...(ref !== undefined ? {ref} : {}),
+            chatId,
+          });
+          let output = JSON.stringify({
+            id: published.artifact.id,
+            digest: published.artifact.digest,
+            path: published.artifact.path,
+            reference: published.reference,
+            source: published.artifact.source,
+            classification: published.artifact.classification,
+            disposition: published.artifact.disposition,
+          });
+          return toolResult(output, {output});
+        } catch (error) {
+          toolCallNotes.set(toolCallId, {error: toolErrorText(error)});
+          throw error;
+        }
+      }
+    }),
+
+    resolveArtifact: defineTool({
+      name: "resolveArtifact",
+      label: "Resolve artifact",
+      description: RESOLVE_ARTIFACT_TOOL_DESCRIPTION,
+      parameters: Type.Object({
+        reference: Type.String({
+          description: "A workspace://artifact/<id> reference or a bare artifact id.",
+        }),
+      }),
+      execute: async (toolCallId, {reference}) => {
+        try {
+          let resolved = await hooks.resolveArtifactForAgent(chatId, reference);
+          let text = resolved.text !== undefined && resolved.text.length > MAX_TOOL_RESULT_CHARS
+            ? resolved.text.slice(0, MAX_TOOL_RESULT_CHARS) +
+              `\n\n[Truncated: the artifact is longer than ${MAX_TOOL_RESULT_CHARS} characters.]`
+            : resolved.text;
+          let output = JSON.stringify({
+            id: resolved.artifact.id,
+            digest: resolved.artifact.digest,
+            path: resolved.artifact.path,
+            size: resolved.artifact.size,
+            mimeType: resolved.artifact.mimeType,
+            producer: resolved.artifact.producer,
+            classification: resolved.artifact.classification,
+            disposition: resolved.artifact.disposition,
+            location: resolved.artifact.location,
+            ...(text !== undefined ? {content: text} : {
+              note: "The artifact is binary or too large to show; its bytes are stored under the digest.",
+            }),
+          });
+          return toolResult(output, {output});
+        } catch (error) {
+          toolCallNotes.set(toolCallId, {error: toolErrorText(error)});
           throw error;
         }
       }
