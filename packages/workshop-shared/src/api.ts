@@ -4373,8 +4373,13 @@ export type UploadDisposition =
  * Where an upload's bytes are. `d1:record` is the workspace's durable record store (the Overseer
  * Durable Object's SQLite storage, this repository's equivalent of the spec's D1); `local-only`
  * is reserved for bytes held only in local state; `r2://…` names an R2 object.
+ *
+ * Declared as plain text, not a union with an `` `r2://${string}` `` member, because the API schema
+ * format widens a template-literal type to `string` (`packages/api-schema/src/extract.ts`), and
+ * `packages/api-schema/__tests__/dts.test.ts` holds the generated declaration to this one: a
+ * pattern member could never match what the generator emits. The three forms stay documented here.
  */
-export type UploadLocation = "d1:record" | "local-only" | `r2://${string}`;
+export type UploadLocation = string;
 
 /** The secrets pattern class an upload matched. A finding names the class, never the value. */
 export type UploadSecretPatternClass =
