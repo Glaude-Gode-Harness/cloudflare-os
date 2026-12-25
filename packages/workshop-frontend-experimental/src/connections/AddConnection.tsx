@@ -3,6 +3,7 @@ import type { RpcPromise } from 'capnweb'
 import type { GatekeeperClient } from '@gadgets/workshop-shared/api'
 import type { ResourceDescription } from '@gadgets/workshop-shared/gatekeeper'
 import { AddConnectionDialog, type ExistingConnection } from '@/blocks/AddConnectionDialog'
+import { AddToolDialog } from '@/blocks/AddToolDialog'
 import { AdminConnectionDialog } from '@/blocks/AdminConnectionDialog'
 import { ChatModelDialog } from '@/blocks/ChatModelDialog'
 import { useBindableModels } from '@/gadgets/useBindableModels'
@@ -78,10 +79,12 @@ const existingOf = ({ id, title, kind, service, vendorId, model }: WorkspaceConn
  * (`AddConnectionDialog`), from one of their models, an agent, the deployment's admin connection
  * where it is offered (`useOffersAdminConnection`), and every kind of resource of the
  * services that can be connected, those the user has an account on first; then which one, in that service's own form
- * (`ConnectResource`), making it in the workspace (`newGatekeeper`) and handing it over. Added to
- * a `gadget`, what its workspace already has comes first, given as it is. Drawn
- * again only for props of its own, not with the chat it is in as each word of a reply comes: a
- * stable `onAdded` keeps it so.
+ * (`ConnectResource`), making it in the workspace (`newGatekeeper`) and handing it over. A tool the
+ * deployment adds as it is (the Context Library, Web Search, Scheduled Tasks, …) has a page of its
+ * own (`AddToolDialog`), which turns it on for the user's chats instead: there is no resource to
+ * pick and nothing to add to the draft. Added to a `gadget`, what its workspace already has comes
+ * first, given as it is. Drawn again only for props of its own, not with the chat it is in as each
+ * word of a reply comes: a stable `onAdded` keeps it so.
  */
 export const AddConnection = memo(function AddConnection({ workspaceId, open, onOpenChange, to, start, onAdded, gadget }: AddConnectionProps) {
   const { api } = useApi()
@@ -90,12 +93,16 @@ export const AddConnection = memo(function AddConnection({ workspaceId, open, on
   const { state } = useConnections()
   // What is being set up, whose form is the page shown, until Back. It stays after closing, so
   // that the page shown is the one that closes; each opening starts at choosing, or at the one
-  // kind of the service chosen for it.
+  // kind of the service chosen for it, or at the tool chosen.
   const [chosen, setChosen] = useState<AddableConnection | undefined>(open ? onlyKind(start) : undefined)
+  const [tool, setTool] = useState<AddableService | undefined>(open && start?.instant ? start : undefined)
   const [wasOpen, setWasOpen] = useState(open)
   if (open !== wasOpen) {
     setWasOpen(open)
-    if (open) setChosen(onlyKind(start))
+    if (open) {
+      setChosen(onlyKind(start))
+      setTool(start?.instant ? start : undefined)
+    }
   }
   // The service chosen for it, where it has several kinds to choose among: only those are listed.
   const within = start && start.kinds.length > 1 ? start : undefined
@@ -107,6 +114,8 @@ export const AddConnection = memo(function AddConnection({ workspaceId, open, on
 
   const choices = useMemo(() => (state.status === 'ready' ? serviceChoices(state.connections) : undefined), [state])
   const everything = useMemo(() => choices && [MODEL_CHOICE, AGENT_CHOICE, ...(offersAdmin ? [ADMIN_CHOICE] : []), ...choices], [choices, offersAdmin])
+  // The tool's service as the deployment describes it, for what the dialog says of it.
+  const toolVendor = tool && state.status === 'ready' ? state.connections.find(({ vendorId }) => vendorId === tool.key)?.vendor : undefined
   const offered = within ? within.kinds : everything
   const bound = gadget?.bound
   const existing = useMemo(
@@ -117,8 +126,37 @@ export const AddConnection = memo(function AddConnection({ workspaceId, open, on
   return (
     // One dialog that goes from the choice to its service's form and back as pages, rather than
     // one put away for another. Each kind is a page of its own, so its form starts afresh.
-    <Dialog open={open} onOpenChange={onOpenChange} wide={chosen !== undefined && 'vendorId' in chosen} page={chosen ? { key: chosen.key, depth: 1 } : { key: within?.key ?? '', depth: 0 }}>
-      {!chosen ? (
+    <Dialog open={open} onOpenChange={onOpenChange} wide={chosen !== undefined && 'vendorId' in chosen} page={chosen ? { key: chosen.key, depth: 1 } : tool ? { key: tool.key, depth: 1 } : { key: within?.key ?? '', depth: 0 }}>
+      {tool ? (
+        <AddToolDialog
+          open={open}
+          onOpenChange={onOpenChange}
+          onBack={() => setTool(undefined)}
+          name={tool.service.name}
+          logoUrl={tool.service.logoUrl}
+          color={tool.service.color}
+          tagline={toolVendor?.tagline}
+          description={toolVendor?.description}
+          onAdd={async () => {
+            if (connection?.blocked()) return false
+            // It is added to the user's account, not to this workspace: every chat in the
+            // workspaces they own then takes it in as an ambient connection. Opening the workspace
+            // again reconciles it there, so the next turn sees it without a page reload.
+            await api.provisionAmbientAccount(tool.key)
+            const overseer = api.openWorkspace(workspaceId)
+            try {
+              // `open()` starts the ambient-capsule reconcile; on a workspace opened before it
+              // does not wait for it, and `getMetadata()` does not either. `listSlashCommands()`
+              // awaits that reconcile (`slashCommandsReady`), so the capsule exists before the
+              // next turn's `prepareChatBindings` reads them.
+              await overseer.listSlashCommands()
+            } finally {
+              overseer[Symbol.dispose]()
+            }
+            return true
+          }}
+        />
+      ) : !chosen ? (
         <AddConnectionDialog
           open={open}
           onOpenChange={onOpenChange}

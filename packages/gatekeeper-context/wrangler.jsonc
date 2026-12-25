@@ -27,6 +27,12 @@
     "command": "pnpm exec capnweb-validate build --out .wrangler/validate",
     "watch_dir": "src"
   },
+  "artifacts": [
+    {
+      "binding": "ARTIFACTS",
+      "namespace": "default"
+    }
+  ],
   "migrations": [
     {
       "tag": "v0",

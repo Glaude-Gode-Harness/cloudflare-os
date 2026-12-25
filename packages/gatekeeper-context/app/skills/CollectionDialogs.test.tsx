@@ -80,7 +80,8 @@ describe("collection dialogs", () => {
     const createContextCollectionGitToken = vi.fn<ContextApi["createContextCollectionGitToken"]>(
       async () => ({
         id: "token",
-        plaintext: "secret",
+        // As Artifacts returns it: the full token carries an expiry that only Bearer auth takes.
+        plaintext: "art_v2_x_0123456789abcdef0123456789abcdef01234567?expires=1799999999",
         remote: "https://artifacts.example/created",
       }),
     );
@@ -118,6 +119,10 @@ describe("collection dialogs", () => {
     expect(createContextCollectionGitToken).toHaveBeenCalledWith("created");
     expect(document.body.textContent).toContain("Set up the mirror");
     expect(document.body.textContent).toContain("you do not enter a source repository URL here");
+    // A push mirror uses HTTP Basic auth, whose password is the token secret without the
+    // `?expires=` suffix; showing the full token there would make the mirror fail.
+    expect(document.querySelector<HTMLInputElement>('input[type="password"]')?.value)
+      .toBe("art_v2_x_0123456789abcdef0123456789abcdef01234567");
   });
 
   it("updates a Git branch and exposes token management", async () => {

@@ -16,19 +16,24 @@ export type DraftConnection = Pick<AddedConnection, 'gatekeeperId' | 'workspaceI
 /**
  * Why a connection the draft was given in another workspace cannot be made again in the one the
  * chat starts in, or nothing where it can. An agent given some of that workspace's connections
- * cannot use them here, and made with none it would do less than was asked. The deployment's
- * admin connection keeps everyone but deployment admins out of a workspace that has it, which
- * adding it says first: made again here, it would do that to another workspace without a word.
+ * cannot use them here, and made with none it would do less than was asked.
  */
 export const cannotFollow = (source: ConnectionSource): string | undefined => {
   if ('agent' in source && source.agent.grants) {
     return `“${source.agent.name}” was set up to use ${source.agent.grants === 1 ? 'a connection' : 'connections'} of the workspace it was added in, which this one doesn’t have. Remove it from the message and add it again here.`
   }
-  if ('admin' in source) {
-    return 'The Deployment admin connection was added for another workspace. Remove it from the message and add it again here, where adding it says who can still open this workspace while it has it.'
-  }
   return undefined
 }
+
+/**
+ * Whether a draft carries the deployment's admin connection from a workspace other than the one
+ * the chat starts in. Carrying it means making it again there, which restricts who can open that
+ * workspace, so the caller must have the user agree to that first.
+ */
+export const carriesAdminConnection = (
+  connections: readonly Pick<DraftConnection, 'workspaceId' | 'source'>[],
+  workspaceId: string | undefined,
+): boolean => connections.some((each) => 'admin' in each.source && each.workspaceId !== workspaceId)
 
 // The id of the same connection made again in `overseer`'s workspace, for one that can be (`cannotFollow`).
 const madeAgain = async (overseer: NewConversationOverseer, source: ConnectionSource) => {
@@ -39,7 +44,6 @@ const madeAgain = async (overseer: NewConversationOverseer, source: ConnectionSo
     : 'modelId' in source
       ? overseer.newAiModelGatekeeper(source.modelId)
       : 'admin' in source
-        // Never reached: one added elsewhere is turned away before anything is made (`cannotFollow`).
         ? overseer.newAdminGatekeeper()
         : overseer.newGatekeeper(source.accountId, source.resourceUrl)) as RpcPromise<GatekeeperClient<never>>
   try {
@@ -60,7 +64,13 @@ const madeAgain = async (overseer: NewConversationOverseer, source: ConnectionSo
  * sender was looking at beside it, which names a gadget of the workspace it starts in, and which a
  * skill or command goes without. Resolves with the
  * workspace's and the chat's ids once the chat exists; the workspace's connection is released
- * before returning.
+ * before returning. `allowAdminCarry` is the user's agreement to make the deployment's admin
+ * connection again when the chat starts in another workspace than the one it was added in; without
+ * it, such a draft is refused before anything is made. **It is set only by the consent path** —
+ * `NewChatPane`'s admin-consent dialog, when the user agrees there — never by a caller on the
+ * user's behalf. The consent is load-bearing for workspace visibility: making the admin connection
+ * again narrows who can open the workspace to deployment admins, so a caller that passes `true`
+ * without that agreement re-opens the hole the check below closes.
  */
 export const startConversation = async (
   open: () => NewConversationOverseer,
@@ -72,6 +82,11 @@ export const startConversation = async (
   connections: readonly DraftConnection[] = [],
   focus?: MessageFocus,
   mode: ChatMode = 'review',
+  // Set only by the consent path: `NewChatPane`'s admin-consent dialog's Add, for the message the
+  // user agreed to carry the deployment's admin connection for. Do not pass `true` from anywhere
+  // else: it is what keeps the admin connection from being carried into another workspace (which
+  // narrows who can open it) without the user agreeing.
+  allowAdminCarry = false,
 ): Promise<{ workspaceId: string; chatId: number }> => {
   // Before `open`, which may create a workspace, so that none is made for a message that cannot be sent.
   assertAttachable(files)
@@ -97,6 +112,11 @@ export const startConversation = async (
               // made here, where it would stay, and may change who can open the workspace.
               const refusal = connections.flatMap((each) => (each.workspaceId === id ? [] : cannotFollow(each.source) ?? []))[0]
               if (refusal) throw new Error(refusal)
+              // Making the admin connection here narrows who can open the workspace; it is only
+              // made after the user has agreed to that in the chat's own workspace.
+              if (!allowAdminCarry && carriesAdminConnection(connections, id)) {
+                throw new Error('The Deployment admin connection was added for another workspace. Remove it from the message and add it again here, where adding it says who can still open this workspace while it has it.')
+              }
               return Promise.all(connections.map(async (each) => (each.workspaceId === id ? each : { ...each, gatekeeperId: await madeAgain(overseer, each.source) })))
             }),
           ]).then(([attachments, made]) => {

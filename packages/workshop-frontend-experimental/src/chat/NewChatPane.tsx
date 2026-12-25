@@ -1,5 +1,6 @@
 import { useRef, useState, type ReactNode } from 'react'
 import type { ChatMode, MessageFocus, MessageFormatRef, SlashCommandChoice } from '@gadgets/workshop-shared/api'
+import { AdminConnectionDialog } from '@/blocks/AdminConnectionDialog'
 import { AssistantPresence } from '@/blocks/AssistantPresence'
 import { ChatStart, type ChatStartProps } from '@/blocks/ChatStart'
 import { Composer, type ComposerHandle, type ComposerProps } from '@/blocks/Composer'
@@ -16,7 +17,8 @@ import { useUnsentWork } from '@/hooks/unsentWork'
 import { ChatLayout } from '@/layouts/ChatLayout'
 import { StartLayout } from '@/layouts/StartLayout'
 import { useConnectionNotice } from '@/rpc/ConnectionNoticeContext'
-import type { DraftConnection } from './startConversation'
+import { useServerConfig } from '@/rpc/serverConfig'
+import { carriesAdminConnection, type DraftConnection } from './startConversation'
 import { THINKING } from './statusWords'
 import { handOverFirstMessage, type FirstMessage } from './firstMessage'
 import { startWithFormat, type StartFormat } from './startWithFormat'
@@ -58,6 +60,10 @@ export type StartedChat = { workspaceId: string; chatId: number }
 /** What a chat is called until it is given a title. */
 export const NEW_CHAT_TITLE = 'New Chat'
 
+// A first message waiting for the user to agree to carrying the deployment admin connection into
+// the workspace it starts in.
+type PendingAdminCarry = { text: string; files: File[]; command?: ComposerCommand; connections?: ComposerConnection[]; focus?: DraftFocus }
+
 export type NewChatPaneProps = {
   header?: ReactNode
   /**
@@ -79,9 +85,11 @@ export type NewChatPaneProps = {
    * the workspace it starts in where it was uploaded there already, `formats` saying where the
    * message names a format and `connections` what it is given, wherever each was made; or with a
    * skill and the words it is given (see `startConversation`). `focus` is what its sender was
-   * looking at beside the page, in the workspace it starts in.
+   * looking at beside the page, in the workspace it starts in. `allowAdminCarry` is set only by
+   * this page's admin-consent path (`onAdd`), after the user agrees to carry the deployment's admin
+   * connection into another workspace; no other caller passes it.
    */
-  start: (text: string, files: Attachable[], modelId: string, command?: ComposerCommand, formats?: MessageFormatRef[], connections?: DraftConnection[], focus?: MessageFocus, mode?: ChatMode) => Promise<StartedChat>
+  start: (text: string, files: Attachable[], modelId: string, command?: ComposerCommand, formats?: MessageFormatRef[], connections?: DraftConnection[], focus?: MessageFocus, mode?: ChatMode, allowAdminCarry?: boolean) => Promise<StartedChat>
   /**
    * The workspace the conversation starts in, where it exists already, as one chosen or one made
    * for it (`ensureWorkspace`): its commands are offered, and where the user builds in it,
@@ -131,10 +139,14 @@ export const NewChatPane = ({ header, sendingHeader = header, greeting, format, 
   // The message being sent, as it was written and with the skill or format it started with, shown
   // until the conversation opens; or why it could not be sent.
   const [pending, setPending] = useState<{ text: string; files: File[]; command?: ComposerCommand; format?: StartFormat; focus?: DraftFocus }>()
+  const [problem, setProblem] = useState<string>()
+  const [adminCarry, setAdminCarry] = useState<PendingAdminCarry>()
   // Unsent until it has gone, as the greeting's composer that held it is gone while it is sent:
   // nothing such as a switch of design is to take the page and the draft it is put back in away.
-  useUnsentWork(pending !== undefined)
-  const [problem, setProblem] = useState<string>()
+  // So too while the admin-consent dialog holds the message it is to send, with the files and
+  // connections only the draft has: leaving then would drop them with the page.
+  useUnsentWork(pending !== undefined || adminCarry !== undefined)
+  const feedbackReports = useServerConfig()?.feedbackReports === true
   // How the chat it starts will keep its changes: Review, unless the user picks Auto first.
   const [mode, setMode] = useState<ChatMode>('review')
   // A workspace that has read sensitive data permits no Auto, and starts the chat in Review
@@ -201,7 +213,10 @@ export const NewChatPane = ({ header, sendingHeader = header, greeting, format, 
   }
 
   // Resolves to whether the conversation was started; the composer keeps the draft until it has.
-  const send = async (text: string, files: File[], command?: ComposerCommand, connections?: ComposerConnection[], focus?: DraftFocus) => {
+  // `allowAdminCarry` is set only by the consent path: the dialog's Add (see `onAdd` below), after
+  // the user agrees to the admin connection being made again in another workspace, which narrows
+  // who can open it. No composer or other caller passes `true`.
+  const send = async (text: string, files: File[], command?: ComposerCommand, connections?: ComposerConnection[], focus?: DraftFocus, allowAdminCarry = false) => {
     if (pending || connection?.blocked()) return false
     if (model.status !== 'ready') {
       setProblem(describeModelProblem(model))
@@ -213,12 +228,22 @@ export const NewChatPane = ({ header, sendingHeader = header, greeting, format, 
     // Nor does what the viewer was looking at, which otherwise goes where its pill was left on.
     const viewed = command ? undefined : focus
     const spendOffers = offersUpToNow()
+    // The connections after the words, each where its capsule shows it. A skill takes none.
+    const given = command ? [] : connections?.flatMap(({ key }) => added.current.get(key) ?? []) ?? []
+    // Making the admin connection again in another workspace changes who can open it; it is the
+    // user's to agree to, so ask here before anything is uploaded or made there. This check is
+    // load-bearing for workspace visibility: it is where the user is asked to agree, and
+    // `startConversation` refuses a carry without `allowAdminCarry`, which only the dialog's Add
+    // sets. Removing this path or that refusal would let a draft make the admin connection again in
+    // another workspace without anyone agreeing to narrow who can open it (re-opening the hole).
+    if (!allowAdminCarry && carriesAdminConnection(given, startIn)) {
+      setAdminCarry({ text, files, command, connections, focus })
+      return false
+    }
     setPending({ text, files, command, format: asked, focus: viewed })
     try {
       const message = asked ? startWithFormat(asked, text) : { text, formats: undefined }
-      // The connections after the words, each where its capsule shows it. A skill takes none.
-      const given = command ? [] : connections?.flatMap(({ key }) => added.current.get(key) ?? []) ?? []
-      const started = await start(message.text, uploads?.attachable(files) ?? files, model.id, command, message.formats, given, viewed && messageFocusOf(viewed), mode)
+      const started = await start(message.text, uploads?.attachable(files) ?? files, model.id, command, message.formats, given, viewed && messageFocusOf(viewed), mode, allowAdminCarry)
       if (!command) spendOffers()
       // Drawn by the chat as it is here until its history is read, so it doesn't blink out.
       handOverFirstMessage(started.workspaceId, started.chatId, shownOf({ text, files, command, format: asked, focus: viewed }))
@@ -233,6 +258,15 @@ export const NewChatPane = ({ header, sendingHeader = header, greeting, format, 
     }
   }
 
+  // A dialog put away without Add: the held message is dropped and the draft stays in the composer,
+  // with its admin connection, to send again or take off. Add sends the held message itself (see
+  // `onAdd` below), so a close reported after it only clears state that is already gone and sends
+  // nothing; the send does not depend on that close arriving at all.
+  const closeAdminCarry = (open: boolean) => {
+    if (open) return
+    setAdminCarry(undefined)
+  }
+
   // The model, and how thinking is shown, before the send button. How its changes are kept too,
   // until the first message goes, which takes the one chosen: the chat it becomes changes it after.
   const modelPicker = <ComposerMenu mode={{ mode: restricted && mode === 'auto' ? 'review' : mode, restricted, onChange: pending ? undefined : setMode }} modelId={model.status === 'ready' ? model.id : undefined} onProblem={setProblem} />
@@ -245,6 +279,24 @@ export const NewChatPane = ({ header, sendingHeader = header, greeting, format, 
       <StartLayout header={header}>
         <ChatStart ref={composer} greeting={greeting} notice={storage} onSend={send} initialDraft={unsent} draftKey={draftKey} commands={commands} commandsLoading={commandsLoading} onCommandsWanted={onCommandsWanted} format={composerFormat} viewing={viewing} uploads={uploads?.composer} problem={composerProblem} workspace={workspace} addActions={addActions} links={links?.draft} endSlot={modelPicker} autoFocus />
         {startIn !== undefined && <AddConnection workspaceId={startIn} open={adding.open} start={adding.start} onOpenChange={changeAdding} to="this chat" onAdded={onAdded} />}
+        {adminCarry && (
+          <AdminConnectionDialog
+            open
+            onOpenChange={closeAdminCarry}
+            feedbackReports={feedbackReports}
+            onAdd={async () => {
+              if (connection?.blocked() || adminCarry === undefined) return false
+              const carry = adminCarry
+              // Add is the agreement, and it sends the held message itself: the send must not depend
+              // on the dialog reporting its close afterwards, or a dialog that resolves Add but stays
+              // open leaves the draft stalled in `adminCarry` forever. Clearing the state puts the
+              // dialog away; the real dialog's following onOpenChange(false) is then a no-op.
+              setAdminCarry(undefined)
+              void send(carry.text, carry.files, carry.command, carry.connections, carry.focus, true)
+              return true
+            }}
+          />
+        )}
         {linkForm}
       </StartLayout>
     )

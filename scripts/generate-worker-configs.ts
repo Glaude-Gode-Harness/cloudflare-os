@@ -91,7 +91,8 @@ export async function renderWorkerConfig(dir: string): Promise<string> {
   // Undefined extras drop out of the JSON.
   const out = {
     ...config, ...WORKER_BUNDLE_SETTINGS,
-    build: extras.build, rules: extras.rules, migrations: mod.migrations,
+    build: extras.build, rules: extras.rules, artifacts: extras.artifacts,
+    migrations: mod.migrations,
   };
   return HEADER + JSON.stringify(out, null, 2) + "\n";
 }

@@ -1,5 +1,6 @@
 import { Button, Input, LayerCard, Text, useKumoToastManager } from "@cloudflare/kumo";
 import type { ContextGitTokenCreateResult } from "../../src/context-types";
+import { gitBasicPassword } from "./gitToken";
 
 type GitTokenCredentialsProps = {
   token: ContextGitTokenCreateResult;
@@ -9,6 +10,9 @@ type GitTokenCredentialsProps = {
 /** One-time credentials and instructions for configuring a repository push mirror. */
 export const GitTokenCredentials = ({ token, branch }: GitTokenCredentialsProps) => {
   const toasts = useKumoToastManager();
+  // A push mirror authenticates with HTTP Basic auth, so it needs the token secret without the
+  // `?expires=` suffix that only Bearer auth takes (see `gitBasicPassword`).
+  const password = gitBasicPassword(token.plaintext);
 
   const copy = async (value: string, label: string) => {
     try {
@@ -25,7 +29,7 @@ export const GitTokenCredentials = ({ token, branch }: GitTokenCredentialsProps)
         <Text bold>Mirror credentials</Text>
         <Text variant="secondary" DANGEROUS_className="mt-1">
           Configure your source repository to push to this generated destination. The password is
-          shown only once.
+          shown only once, and is the HTTP Basic auth password for the mirror.
         </Text>
       </div>
       <div className="flex flex-col gap-3">
@@ -35,8 +39,8 @@ export const GitTokenCredentials = ({ token, branch }: GitTokenCredentialsProps)
           <Button variant="secondary" onClick={() => void copy(token.remote, "Remote URL")}>Copy</Button>
         </div>
         <div className="flex items-end gap-2">
-          <Input label="Password" readOnly type="password" value={token.plaintext} className="min-w-0 flex-1 font-mono" />
-          <Button variant="secondary" onClick={() => void copy(token.plaintext, "Password")}>Copy</Button>
+          <Input label="Password" readOnly type="password" value={password} className="min-w-0 flex-1 font-mono" />
+          <Button variant="secondary" onClick={() => void copy(password, "Password")}>Copy</Button>
         </div>
       </div>
       <div>
