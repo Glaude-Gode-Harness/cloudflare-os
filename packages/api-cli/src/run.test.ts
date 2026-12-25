@@ -553,7 +553,10 @@ test("search finds the commands for gadget-worded tasks, by what the API says of
     ["list my gadgets", /^cf-os api list-workspaces$/, 1],
     ["list my gadgets", workpieces, 6],
     ["list gadgets", workpieces, 6],
-    ["list the gadgets in a workspace", workpieces, 5],
+    // "workspace" is the common word here, and the workspace-level artifact and disposition
+    // listings now match it too (list-workspace-artifacts, list-upload-dispositions), pushing the
+    // workpiece list one place down. It still has to beat the output formats below.
+    ["list the gadgets in a workspace", workpieces, 6],
     ["gadget id", workpieces, 2],
     ["delete gadget", /^cf-os api open-workspace <id> get-gadget <id> remove$/, 1],
     ["remove a gadget from a workspace", /^cf-os api open-workspace <id> get-gadget <id> remove$/, 1],
