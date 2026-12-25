@@ -66,7 +66,11 @@ const madeAgain = async (overseer: NewConversationOverseer, source: ConnectionSo
  * workspace's and the chat's ids once the chat exists; the workspace's connection is released
  * before returning. `allowAdminCarry` is the user's agreement to make the deployment's admin
  * connection again when the chat starts in another workspace than the one it was added in; without
- * it, such a draft is refused before anything is made.
+ * it, such a draft is refused before anything is made. **It is set only by the consent path** —
+ * `NewChatPane`'s admin-consent dialog, when the user agrees there — never by a caller on the
+ * user's behalf. The consent is load-bearing for workspace visibility: making the admin connection
+ * again narrows who can open the workspace to deployment admins, so a caller that passes `true`
+ * without that agreement re-opens the hole the check below closes.
  */
 export const startConversation = async (
   open: () => NewConversationOverseer,
@@ -78,6 +82,10 @@ export const startConversation = async (
   connections: readonly DraftConnection[] = [],
   focus?: MessageFocus,
   mode: ChatMode = 'review',
+  // Set only by the consent path: `NewChatPane`'s admin-consent dialog's Add, for the message the
+  // user agreed to carry the deployment's admin connection for. Do not pass `true` from anywhere
+  // else: it is what keeps the admin connection from being carried into another workspace (which
+  // narrows who can open it) without the user agreeing.
   allowAdminCarry = false,
 ): Promise<{ workspaceId: string; chatId: number }> => {
   // Before `open`, which may create a workspace, so that none is made for a message that cannot be sent.

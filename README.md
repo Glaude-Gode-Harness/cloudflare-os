@@ -169,6 +169,8 @@ Instead, you must *introduce* each agent (or Gadget) to any particular resources
 
 This differs from most agent harnesses, where MCP servers are configured upfront, making broad access to all your services ambiently available to the agent in every chat. Capability-based introductions keep each agent restricted to only the access it actually needs for the job at hand.
 
+One capability also needs the user's explicit agreement before it follows them into another workspace: the deployment's built-in admin connection. Adding it is offered only to a deployment admin in a workspace they own, and carrying it into another workspace from a chat asks first, in an admin-consent dialog, because while a workspace holds that connection only deployment admins can open it. That consent dialog is load-bearing for the workspace-visibility restriction: the check that requires the user's agreement there (and `startConversation`'s refusal of a carry without `allowAdminCarry`) is what stops a draft from making the admin connection again in another workspace without the user agreeing to narrow who can open it; removing it silently re-opens the hole.
+
 ## Get Started
 
 ### Deploy to your Cloudflare account

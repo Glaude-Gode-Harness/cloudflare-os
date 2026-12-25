@@ -85,7 +85,9 @@ export type NewChatPaneProps = {
    * the workspace it starts in where it was uploaded there already, `formats` saying where the
    * message names a format and `connections` what it is given, wherever each was made; or with a
    * skill and the words it is given (see `startConversation`). `focus` is what its sender was
-   * looking at beside the page, in the workspace it starts in.
+   * looking at beside the page, in the workspace it starts in. `allowAdminCarry` is set only by
+   * this page's admin-consent path (`onAdd`), after the user agrees to carry the deployment's admin
+   * connection into another workspace; no other caller passes it.
    */
   start: (text: string, files: Attachable[], modelId: string, command?: ComposerCommand, formats?: MessageFormatRef[], connections?: DraftConnection[], focus?: MessageFocus, mode?: ChatMode, allowAdminCarry?: boolean) => Promise<StartedChat>
   /**
@@ -139,7 +141,6 @@ export const NewChatPane = ({ header, sendingHeader = header, greeting, format, 
   const [pending, setPending] = useState<{ text: string; files: File[]; command?: ComposerCommand; format?: StartFormat; focus?: DraftFocus }>()
   const [problem, setProblem] = useState<string>()
   const [adminCarry, setAdminCarry] = useState<PendingAdminCarry>()
-  const adminCarryAgreed = useRef(false)
   // Unsent until it has gone, as the greeting's composer that held it is gone while it is sent:
   // nothing such as a switch of design is to take the page and the draft it is put back in away.
   // So too while the admin-consent dialog holds the message it is to send, with the files and
@@ -212,8 +213,9 @@ export const NewChatPane = ({ header, sendingHeader = header, greeting, format, 
   }
 
   // Resolves to whether the conversation was started; the composer keeps the draft until it has.
-  // `allowAdminCarry` is set only after the user agrees to the admin connection being made again in
-  // another workspace, which narrows who can open it.
+  // `allowAdminCarry` is set only by the consent path: the dialog's Add (see `onAdd` below), after
+  // the user agrees to the admin connection being made again in another workspace, which narrows
+  // who can open it. No composer or other caller passes `true`.
   const send = async (text: string, files: File[], command?: ComposerCommand, connections?: ComposerConnection[], focus?: DraftFocus, allowAdminCarry = false) => {
     if (pending || connection?.blocked()) return false
     if (model.status !== 'ready') {
@@ -229,9 +231,12 @@ export const NewChatPane = ({ header, sendingHeader = header, greeting, format, 
     // The connections after the words, each where its capsule shows it. A skill takes none.
     const given = command ? [] : connections?.flatMap(({ key }) => added.current.get(key) ?? []) ?? []
     // Making the admin connection again in another workspace changes who can open it; it is the
-    // user's to agree to, so ask here before anything is uploaded or made there.
+    // user's to agree to, so ask here before anything is uploaded or made there. This check is
+    // load-bearing for workspace visibility: it is where the user is asked to agree, and
+    // `startConversation` refuses a carry without `allowAdminCarry`, which only the dialog's Add
+    // sets. Removing this path or that refusal would let a draft make the admin connection again in
+    // another workspace without anyone agreeing to narrow who can open it (re-opening the hole).
     if (!allowAdminCarry && carriesAdminConnection(given, startIn)) {
-      adminCarryAgreed.current = false
       setAdminCarry({ text, files, command, connections, focus })
       return false
     }
@@ -253,13 +258,13 @@ export const NewChatPane = ({ header, sendingHeader = header, greeting, format, 
     }
   }
 
+  // A dialog put away without Add: the held message is dropped and the draft stays in the composer,
+  // with its admin connection, to send again or take off. Add sends the held message itself (see
+  // `onAdd` below), so a close reported after it only clears state that is already gone and sends
+  // nothing; the send does not depend on that close arriving at all.
   const closeAdminCarry = (open: boolean) => {
-    if (open || adminCarry === undefined) return
-    const carry = adminCarry
-    const agreed = adminCarryAgreed.current
-    adminCarryAgreed.current = false
+    if (open) return
     setAdminCarry(undefined)
-    if (agreed) void send(carry.text, carry.files, carry.command, carry.connections, carry.focus, true)
   }
 
   // The model, and how thinking is shown, before the send button. How its changes are kept too,
@@ -280,8 +285,14 @@ export const NewChatPane = ({ header, sendingHeader = header, greeting, format, 
             onOpenChange={closeAdminCarry}
             feedbackReports={feedbackReports}
             onAdd={async () => {
-              if (connection?.blocked()) return false
-              adminCarryAgreed.current = true
+              if (connection?.blocked() || adminCarry === undefined) return false
+              const carry = adminCarry
+              // Add is the agreement, and it sends the held message itself: the send must not depend
+              // on the dialog reporting its close afterwards, or a dialog that resolves Add but stays
+              // open leaves the draft stalled in `adminCarry` forever. Clearing the state puts the
+              // dialog away; the real dialog's following onOpenChange(false) is then a no-op.
+              setAdminCarry(undefined)
+              void send(carry.text, carry.files, carry.command, carry.connections, carry.focus, true)
               return true
             }}
           />

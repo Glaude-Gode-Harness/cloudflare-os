@@ -909,7 +909,11 @@ connection, a gatekeeper built into the Workshop
 the composer, and an agent spawner may bind it, so the agents it spawns hold it as any other
 connection in their env. `Overseer.newAdminGatekeeper()` is the one place it is added, and refuses
 anyone but such an owner: a collaborator cannot add it, an admin or not, since it reads as the
-owner.
+owner. A new chat that starts in another workspace than the one the admin connection was added in
+asks the user's consent before making it again there (`AdminConnectionDialog`); that consent is
+load-bearing for workspace visibility, since while a workspace holds the connection only deployment
+admins can open it — without the check, a draft could carry it into another workspace without the
+user agreeing to narrow who can open it.
 
 **What it serves.** A session is an `AdminBinding` (in `api.ts`, an interface extending a `Pick` of
 `AdminApi`): the thirteen reads `getSettings()`, `listUsers()`, `listWorkspaces()`,

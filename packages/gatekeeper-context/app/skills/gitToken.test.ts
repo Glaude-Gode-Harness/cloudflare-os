@@ -11,4 +11,20 @@ describe("gitBasicPassword", () => {
   it("leaves a token with no expiry suffix as it is", () => {
     expect(gitBasicPassword("secret")).toBe("secret");
   });
+
+  it("refuses a token whose secret before `?` is empty instead of returning an empty password", () => {
+    // A token beginning with `?` has no Basic-auth portion; an empty password must never reach the
+    // mirror or the copied credentials.
+    expect(() => gitBasicPassword("?expires=1799999999")).toThrow(/no secret before `\?expires=`/);
+    expect(() => gitBasicPassword("?")).toThrow(/no secret before `\?expires=`/);
+  });
+
+  it("refuses an empty token", () => {
+    expect(() => gitBasicPassword("")).toThrow(/no secret before `\?expires=`/);
+  });
+
+  it("keeps a `?` after the secret only as the start of the suffix", () => {
+    // The first `?` ends the Basic password; anything after it (the expiry) is dropped.
+    expect(gitBasicPassword("art_v2_x_abc?expires=1799999999?extra=1")).toBe("art_v2_x_abc");
+  });
 });

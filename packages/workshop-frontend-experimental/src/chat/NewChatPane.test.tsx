@@ -146,19 +146,18 @@ describe('NewChatPane admin-connection consent', () => {
     expect(unsentWork.has()).toBe(false)
   })
 
-  it('keeps holding the message and its files while the agreed message is sent, carrying the admin connection', async () => {
+  it('sends the held message from Add itself, carrying the admin connection, even when the dialog never reports closing', async () => {
     await render()
     const file = new File(['agenda'], 'agenda.txt', { type: 'text/plain' })
     await askToCarry(file)
 
-    // The dialog's Add is the agreement; it is then put away, which sends the held message.
+    // Add is the agreement and sends the held message itself. The dialog's onOpenChange(false) is
+    // NOT called here: a dialog that resolves Add but stays open must not leave the draft stalled
+    // in `adminCarry`.
     let resolveStart!: (started: { workspaceId: string; chatId: number }) => void
     start.mockImplementationOnce(() => new Promise((resolve) => { resolveStart = resolve }))
     await act(async () => {
       expect(await adminDialog.props!.onAdd()).toBe(true)
-    })
-    await act(async () => {
-      adminDialog.props!.onOpenChange(false)
       await new Promise((resolve) => setTimeout(resolve, 0))
     })
 
@@ -171,6 +170,14 @@ describe('NewChatPane admin-connection consent', () => {
     expect(allowAdminCarry).toBe(true)
     // Still held while the message is on its way: the page cannot go until it has gone.
     expect(unsentWork.has()).toBe(true)
+
+    // The close the real dialog reports afterwards (onDone) only clears state that is already gone
+    // and must not send the message a second time.
+    await act(async () => {
+      adminDialog.props!.onOpenChange(false)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(start).toHaveBeenCalledOnce()
 
     await act(async () => {
       resolveStart({ workspaceId: 'ws-1', chatId: 9 })
