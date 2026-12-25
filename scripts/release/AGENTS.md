@@ -33,7 +33,7 @@ How customer instances get deployed.
 - The manifest is covered by a golden-file test; after an intentional manifest change, regenerate
   with `UPDATE_GOLDEN=1 node --test scripts/release/manifest-lib.test.ts` and review the golden diff.
 - D1 bindings (`d1_databases`) are emitted as `{ type: "d1_database", name, database_name:
-  "$D1_<BINDING>_NAME" }`. The deploy-side manifest renderer (outside cloudflare-os) must recognize
+  "$D1_<BINDING>_ID" }`. The deploy-side manifest renderer (outside cloudflare-os) must recognize
   that type and placeholder and ERROR on an unknown type or placeholder — never skip a binding,
   because a skipped D1 binding is absent at runtime and the disposition projection fails from day
   one. The release step (`assertDeployableConfig` in `manifest-lib.ts`, called by
