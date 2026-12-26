@@ -122,6 +122,12 @@ export default function Sidebar({
         <div className="flex shrink-0 flex-col gap-3 pt-3">
           {/* Primary nav */}
           <nav className="flex flex-col gap-0.5 px-2">
+            <SidebarExternalItem
+              href="https://aios.glaudegode.com"
+              label="AI OS Desktop"
+              icon={<Monitor size={14} weight="regular" />}
+              collapsed={collapsed}
+            />
             <SidebarItem
               to="/"
               label="Home"
@@ -150,12 +156,6 @@ export default function Sidebar({
               href="dsh://open"
               label="Glaude Gode Harness"
               icon={<Robot size={14} weight="regular" />}
-              collapsed={collapsed}
-            />
-            <SidebarExternalItem
-              href="https://aios.glaudegode.com"
-              label="AI OS Shell"
-              icon={<Monitor size={14} weight="regular" />}
               collapsed={collapsed}
             />
             {/* Gatekeeper management apps (e.g. the Context Library), listed dynamically. */}
