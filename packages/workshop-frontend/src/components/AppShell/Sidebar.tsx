@@ -4,11 +4,11 @@ import {
   Blueprint,
   BookOpen,
   Compass,
+  Globe,
   Hexagon,
   House,
   MagnifyingGlass,
   Monitor,
-  Robot,
   SidebarSimple,
   SquaresFour,
   Stack,
@@ -123,9 +123,15 @@ export default function Sidebar({
           {/* Primary nav */}
           <nav className="flex flex-col gap-0.5 px-2">
             <SidebarExternalItem
-              href="https://aios.glaudegode.com"
+              href="https://aios.glaudegode.com/"
               label="AI OS Desktop"
               icon={<Monitor size={14} weight="regular" />}
+              collapsed={collapsed}
+            />
+            <SidebarExternalItem
+              href="https://www.glaudegode.com/"
+              label="AI OS Website"
+              icon={<Globe size={14} weight="regular" />}
               collapsed={collapsed}
             />
             <SidebarItem
@@ -150,12 +156,6 @@ export default function Sidebar({
               to="/outputs"
               label="Outputs"
               icon={<Stack size={14} weight="regular" />}
-              collapsed={collapsed}
-            />
-            <SidebarExternalItem
-              href="dsh://open"
-              label="Glaude Gode Harness"
-              icon={<Robot size={14} weight="regular" />}
               collapsed={collapsed}
             />
             {/* Gatekeeper management apps (e.g. the Context Library), listed dynamically. */}
