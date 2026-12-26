@@ -17,6 +17,53 @@ Cloudflare OS provides three things in particular:
 
 We are making Cloudflare OS open source so that others can copy it and customize it for their own company. The idea is not that your company uses Cloudflare OS, but rather that you make it "*Your Company* OS".
 
+## This fork: three systems, three repositories
+
+This is the fork's copy of Cloudflare OS. It is one of three systems that make up the product, and
+almost every confusion about "the shell" or "the harness" comes from not keeping them apart.
+
+| System | Repository | What it is |
+|---|---|---|
+| **The Workshop** — the shell | this one | The web app: the left rail, the chat, gadgets and gatekeepers. Served by `packages/router`. |
+| **The desktop** | `Glaude-Gode-Harness/AI-OS-Harness` | Electron and cordis plugins for the DeepSeek Harness (DSH). Adds the Project Lab in the right split, seats, memory and watchdog surfaces. It has no left-sidebar entry and does not replace the centre column. |
+| **Governance** | `Glaude-Gode-Harness/AI-OS-Governance` | The governance D1, the findings worker and its MCP surface, the numbered rules and the concern graph. |
+
+### "Shell" and "harness" each mean two things
+
+**Shell.** The OS analogy table further down already says it — shell → `packages/workshop-frontend`.
+So "the shell" is this repository's frontend, and a change to the left rail belongs in
+`packages/workshop-frontend/src/components/AppShell/Sidebar.tsx`. It is not a separate project.
+
+**Harness.** This README also uses the word for the in-repo agent — "The AI Agent harness uses Code
+Mode" — which is the Workshop's own Code Mode agent. Elsewhere the same word means the DSH desktop
+in the other repository. A sentence about "the harness" that does not say which one is ambiguous;
+say which.
+
+### What the rail links to
+
+The nav's first two rows leave this repository:
+
+- **AI OS Desktop** → `https://aios.glaudegode.com/`
+- **AI OS Website** → `https://www.glaudegode.com/`
+
+Both are declared as `SidebarExternalItem` in `Sidebar.tsx`. Nothing in this repository fails if
+either URL breaks: no test, type or check references them.
+
+### A rail row is not always a hardcoded row
+
+The rows between the primary nav and Explore come from `useGatekeeperApps()`, which lists the
+management apps of whichever gatekeepers are bound and set `providesUi`. **Skills** is the Context
+Library gatekeeper (`packages/gatekeeper-context/src/library-gatekeeper.ts`, `providesUi.title`);
+**Scheduled** is the scheduler's (`packages/gatekeeper-scheduler/src/scheduler.ts`). Searching this
+repository's frontend for either label finds nothing, because they arrive from the backend at
+runtime.
+
+### Working in this fork
+
+`.github/workflows/preview.yml` deploys a preview only when `github.repository_owner` is
+`cloudflare`, so pull requests here do not get one. Verify locally, and treat `pnpm lint` and the
+package's own tests as the gate.
+
 ## Quick Start
 
 To quickly run Cloudflare OS locally, [install pnpm](https://pnpm.io/), then do:
