@@ -149,6 +149,12 @@ export interface PublicApi extends RpcTarget {
    *
    * Returns null if the username already exists. (Other kinds of errors may throw exceptions.)
    *
+   * Refuses a username one of the deployment's admins has, as the code
+   * `SIGNUP_ERROR_CODES.reservedAdminUsername` (see getSignupErrorCode()): `ADMINS` or
+   * `SUPER_ADMINS` lists it, so letting the account be made would hand whoever made it that admin's
+   * standing. A local instance (`pnpm dev-server`, the integration harness) lifts this, as it lifts
+   * the CLI's admins-only limit, since there `ADMINS` names the developer's own account.
+   *
    * See login() (above) for an explanation of the password hashing algorithm.
    *
    * This API may be disabled when the server uses SSO for authentication.
@@ -862,6 +868,27 @@ export const createAuthError = authErrors.create;
 
 /** Reads the machine-readable code from an authentication failure. */
 export const getAuthErrorCode = authErrors.getCode;
+
+/** Stable error codes attached to expected refusals from `PublicApi.createAccount()`. */
+export const SIGNUP_ERROR_CODES = {
+  /** The username is one of the deployment's admins': `ADMINS` or `SUPER_ADMINS` lists it, so
+   * signup refuses it rather than let whoever signs up first claim an admin's account. */
+  reservedAdminUsername: "RESERVED_ADMIN_USERNAME",
+} as const;
+
+/** An expected signup refusal code. */
+export type SignupErrorCode = typeof SIGNUP_ERROR_CODES[keyof typeof SIGNUP_ERROR_CODES];
+
+const signupErrors = codedErrorFamily<SignupErrorCode>({
+  [SIGNUP_ERROR_CODES.reservedAdminUsername]:
+      "That username is reserved for this deployment's admins. Choose another.",
+});
+
+/** Creates a signup refusal with a machine-readable code. */
+export const createSignupError = signupErrors.create;
+
+/** Reads the machine-readable code from a signup refusal. */
+export const getSignupErrorCode = signupErrors.getCode;
 
 /** Stable error codes attached to expected refusals to use a gatekeeper (connection). */
 export const GATEKEEPER_ERROR_CODES = {

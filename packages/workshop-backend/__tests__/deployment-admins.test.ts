@@ -86,3 +86,48 @@ describe("isSuperAdmin", () => {
     expect(JSON.stringify(error.mock.calls)).not.toContain("grace");
   });
 });
+
+// What signup reserves: a name either list holds is not claimable, so that no one can register an
+// admin's account and become that admin.
+describe("isAdminName", () => {
+  const withLists = (admins: unknown, superAdmins?: unknown) =>
+      ({ ADMINS: admins, SUPER_ADMINS: superAdmins }) as unknown as Cloudflare.Env;
+
+  it("names a name ADMINS lists, regardless of case, and no one else", () => {
+    let env = withLists(["Jane.Doe@Example.com", "admin"]);
+    expect(isAdminName(env, "jane.doe@example.com")).toBe(true);
+    expect(isAdminName(env, "ADMIN")).toBe(true);
+    expect(isAdminName(env, "someone@example.com")).toBe(false);
+  });
+
+  it("folds only ASCII letters, as ADMINS is matched", () => {
+    expect(isAdminName(withLists(["kim@example.com"]), "\u212Aim@example.com")).toBe(false);
+  });
+
+  it("names a name only SUPER_ADMINS lists, which grants no one admin today", () => {
+    let env = withLists(["grace"], ["kim@example.com"]);
+    expect(isSuperAdmin(env, "kim@example.com")).toBe(false);
+    expect(isAdminName(env, "KIM@example.com")).toBe(true);
+  });
+
+  it("reads either list given as a JSON string", () => {
+    expect(isAdminName(withLists(JSON.stringify(["admin"])), "admin")).toBe(true);
+    expect(isAdminName(withLists(["grace"], JSON.stringify(["admin"])), "admin")).toBe(true);
+  });
+
+  it("names no one while the lists are unset or name no one, and never an empty name", () => {
+    expect(isAdminName(withLists(undefined), "admin")).toBe(false);
+    expect(isAdminName(withLists([]), "admin")).toBe(false);
+    expect(isAdminName(withLists(["admin"]), "")).toBe(false);
+    expect(isAdminName(withLists(["admin"]), undefined)).toBe(false);
+    expect(isAdminName(withLists(["grace"], ""), "grace")).toBe(true);
+    expect(isAdminName(withLists(["grace"], ""), "kim")).toBe(false);
+  });
+
+  it("names no one while SUPER_ADMINS is malformed, and refuses a malformed ADMINS", () => {
+    expect(isAdminName(withLists(["grace"], { kim: true }), "kim")).toBe(false);
+    expect(isAdminName(withLists(["grace"], ["kim", null]), "kim")).toBe(false);
+    expect(() => isAdminName(withLists({ admin: true }), "admin"))
+        .toThrow("ADMINS must be configured as an array of usernames.");
+  });
+});

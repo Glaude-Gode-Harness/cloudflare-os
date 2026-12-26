@@ -65,6 +65,37 @@ export function isSuperAdmin(env: Cloudflare.Env, name: string | undefined): boo
 
 let reportedInvalidSuperAdmins = false;
 
+/**
+ * Whether `name` is one of the deployment's admins', by either list: ADMINS or SUPER_ADMINS, matched
+ * as isDeploymentAdmin() matches. `PublicApi.createAccount()` refuses such a name, because ADMINS
+ * names who is an admin and nothing else holds the name: on an open deployment, whoever registered
+ * an admin's name first would become that admin.
+ *
+ * SUPER_ADMINS counts even where ADMINS leaves the name out, which grants nothing today
+ * (isSuperAdmin() asks both): it is still a name the owner means for an admin, and one that would
+ * make whoever held it an admin the day it is added to ADMINS. A malformed list behaves as it does
+ * there -- a malformed ADMINS throws, and a malformed SUPER_ADMINS names no one.
+ */
+export function isAdminName(env: Cloudflare.Env, name: string | undefined): boolean {
+  if (isDeploymentAdmin(env, name)) return true;
+  // Only an absent or blank binding is unset, as in isSuperAdmin().
+  let raw: unknown = env.SUPER_ADMINS;
+  if (!name || raw === undefined || raw === "") return false;
+  let superAdmins = parseUserList(raw);
+  return !!superAdmins?.every(entry => typeof entry === "string") && listsUser(superAdmins!, name);
+}
+
+/**
+ * Whether this is a local instance rather than a deployment: `pnpm dev-server` (WORKSHOP_ENVIRONMENT
+ * "development") or the integration harness ("test"). A deployment never sets it, and must not (see
+ * env.d.ts). It states the rule the /api route in server.ts applies inline to the CLI's admins-only
+ * limit, and the one `PublicApi.createAccount()` applies to the reservation of admin usernames: on a
+ * local instance ADMINS names the developer's own account, which they sign up as.
+ */
+export function isLocalInstance(env: Cloudflare.Env): boolean {
+  return env.WORKSHOP_ENVIRONMENT === "development" || env.WORKSHOP_ENVIRONMENT === "test";
+}
+
 // A list of usernames bound as a JSON array or, since `.env` cannot carry a JSON binding, as a
 // string that parses as one. Undefined for anything else.
 function parseUserList(raw: unknown): unknown[] | undefined {

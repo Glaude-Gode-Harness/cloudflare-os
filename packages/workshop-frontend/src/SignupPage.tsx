@@ -1,7 +1,7 @@
 import { useState, FormEvent } from "react";
 import { Link } from "@tanstack/react-router";
 import { RpcStub } from "capnweb";
-import { PublicApi } from "@gadgets/workshop-shared/api";
+import { PublicApi, SIGNUP_ERROR_CODES, getSignupErrorCode } from "@gadgets/workshop-shared/api";
 import { Hexagon } from "@phosphor-icons/react";
 import { Input, Button, Banner, Loader } from "@cloudflare/kumo";
 import { hashPassword } from "./passwordHash";
@@ -30,15 +30,19 @@ export default function SignupPage({ rpcStub }: SignupPageProps) {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // What the server refused this username for, shown under the username field until the name
+  // changes: a username the deployment's admins have is not claimable.
+  const [usernameRefusal, setUsernameRefusal] = useState<string | null>(null);
 
   const handleSignupSuccess = () => {
     window.location.href = deviceSessionDestination("/", window.location.search);
   };
 
   const usernameError =
-    username && !/^[a-z0-9_-]+$/i.test(username)
+    usernameRefusal ??
+    (username && !/^[a-z0-9_-]+$/i.test(username)
       ? "Letters, numbers, underscores, and hyphens only"
-      : undefined;
+      : undefined);
 
   const passwordError =
     password && password.length < 8
@@ -64,6 +68,7 @@ export default function SignupPage({ rpcStub }: SignupPageProps) {
     if (!canSubmit) return;
     setLoading(true);
     setError(null);
+    setUsernameRefusal(null);
 
     try {
       const passwordHash = await hashPassword(username, password);
@@ -79,7 +84,17 @@ export default function SignupPage({ rpcStub }: SignupPageProps) {
         setError("Username already exists");
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Account creation failed");
+      // A username one of the deployment's admins has is refused by the server, which says why:
+      // show that under the field it is about, not as a banner over the whole form.
+      if (getSignupErrorCode(err) === SIGNUP_ERROR_CODES.reservedAdminUsername) {
+        setUsernameRefusal(
+          err instanceof Error && err.message
+            ? err.message
+            : "That username is reserved for this deployment's admins.",
+        );
+      } else {
+        setError(err instanceof Error ? err.message : "Account creation failed");
+      }
     } finally {
       setLoading(false);
     }
@@ -162,7 +177,10 @@ export default function SignupPage({ rpcStub }: SignupPageProps) {
                 className="w-full"
                 label="Username"
                 value={username}
-                onChange={(e) => setUsername(e.target.value)}
+                onChange={(e) => {
+                  setUsername(e.target.value);
+                  setUsernameRefusal(null);
+                }}
                 autoFocus
                 autoComplete="username"
                 disabled={loading}
