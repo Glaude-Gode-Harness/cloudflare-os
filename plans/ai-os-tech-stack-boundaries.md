@@ -219,6 +219,42 @@ Which completes the three dimensions with three owners:
 | **Capability** | **Gateway** (coarse) and **Gatekeeper** (fine) |
 | **Progress** | **Watchdog** |
 
+### The MoE is a selector, not an intelligence
+
+Correcting my own description: the MoE is **not an LLM, not an orchestrator, and not a reasoning
+layer.** It selects one model for the task and does nothing else.
+
+| Route | Model |
+|---|---|
+| Fast / cheap cloud | DeepSeek V4 Flash |
+| Heavy cloud | DeepSeek V4 Pro |
+| Microsoft-side | MAE 2.0 |
+| Microsoft-side, fast | MAE 2.0 Flash |
+| **Local / offline** | **Qwen, on the user's own hardware** |
+
+That is the whole function: five options, one choice. It does not plan, synthesise, summarise or
+decide anything beyond which of those five runs.
+
+**Cloudflare provisions all of it.** We use what they built to deliver it and do not touch
+provisioning, quotas or billing for inference. That is the "activate, not provision" rule taken to
+its conclusion — we do not even administer it.
+
+Three things follow, and all three are improvements:
+
+**1. The value proposition gets honest and tight.** We are not selling intelligence. We sell two
+things: **the right model for the task, chosen for you**, and **a boundary around what it can
+reach.** A user with five API keys and no idea which to use is the customer, and that is a real
+problem with a real answer.
+
+**2. The local Qwen route is what makes offline real.** The selector can choose a model on the
+user's own hardware, so that route needs no gateway and no network. The offline promise is not a
+licence artefact — it is a routing decision.
+
+**3. The selection belongs in the receipt.** Because the choice is a routing policy over five
+known models rather than an opaque judgement, every dispatch can record *which* model ran and why.
+"Why did this cost more than the last one" then has an answer the customer can read — and a
+selector is testable in a way a reasoning layer never is: five routes, five tests.
+
 ## The two harnesses are opposites, which is why hosting both works
 
 This is the finding that makes the stack coherent rather than convenient.
