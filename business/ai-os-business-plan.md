@@ -67,21 +67,42 @@ From the rally-stage specification, each dimension is independently controlled:
 | **Capability** | Authorized lane and withheld shoulder | Exposed tool count sets the lane width; every out-of-sector capability stays off the road |
 | **Progress** | Gate controller and human steward | Pre-checks clear a gate; only an explicit pass stamps evidence and advances the stage |
 
-### Each dimension is a product line
+### Value exists only at the gate
 
-This is the answer to "what do we charge for" — a question this plan got wrong four times, because
-it kept looking for a meter instead of looking at the boundary.
+**Progress is not a product line.** Progress is a property of the runbook that produces an
+outcome. Selling progress with no attachment to an outcome is a human hamster wheel: a
+subscription to motion, where the customer pays indefinitely and never arrives.
 
-| Dimension | What we sell | Examples |
+**Value is created only at a gate**, because a gate is the only point at which something exists
+that did not exist before — a validated preflight, an acquired repo, a booted runtime. Between
+gates there is motion, and motion is not a deliverable. Nobody can consume a step.
+
+So of the three dimensions, two monetise and one competes:
+
+| Dimension | Commercial role | Why |
 |---|---|---|
-| **Visibility** | Knowledge and context | The BI graph, the docs MCP server, project history, prior receipts |
-| **Capability** | Connectors and tools | Gatekeepers, MCP servers, app capabilities, sector unlocks |
-| **Progress** | Velocity | Parallel sectors, faster pre-checks, fewer retries, auto-cleared low-risk gates |
+| **Visibility** | **Sells reach** | You cannot produce an outcome whose evidence you cannot see |
+| **Capability** | **Sells ability** | You cannot produce an outcome whose tools you do not have |
+| **Progress** | **Competes — never sold** | Speed is a property of the offer, not a SKU. Charging for it is charging for the wheel |
 
-**The free tier is a narrow lane:** one sector at a time, two tools, current context only. Paid
-widens the lane. The business earns when a user **hits a ceiling or needs a capability** and pays
-to have it solved — which is exactly what the owner described, and it is now the structure of the
-product rather than a sentence in a plan.
+Speed is given away because speed is what makes the outcome more attractive. Reach and ability are
+sold because they are what make the outcome possible at all. **Charge for arrival, compete on
+cadence.**
+
+That is also the failure mode of most "AI productivity" products: they meter activity — messages,
+runs, agents, tokens — because activity is easy to count and arrival is hard to define. A meter on
+activity is a hamster wheel with a dashboard.
+
+### The runbook is a sequence of outcomes, not a sequence of steps
+
+Each sector's gate certifies an **outcome**, not progress toward one. The five sectors are five
+deliverables: host runtime validated, repository acquired, dependencies installed, runtime booted,
+instance verified. Selling "sector 3" means selling outcome 3 — a thing the customer now has.
+
+That is what makes the free tier a market rather than a demo. Free completes **outcome one,
+end-to-end** — narrow and complete, not 20% of everything — and the shoulder shows outcome two as
+visible and locked. The customer is not buying acceleration toward a vague goal. They are buying
+the next thing that will exist.
 
 ### Why this is not the decorative throttle
 
@@ -90,16 +111,13 @@ they publish the patch. **A tool that was never exposed cannot be called by any 
 the capability is composed server-side. The gate is capability, not permission — which is the only
 gate that survives someone reading the source.
 
-### The one dimension that must not be sold wholesale
+### The stamping rule
 
-**Progress is the dangerous one.** If a paid tier auto-passed gates, "completed" would be
-purchasable and the guarantee — *one price per completed dispatch, free if the gate later
-invalidates it* — would be worthless.
-
-The resolution is already in the spec: every receipt records `stampedBy`, and every ledger entry
-records `actor`. **Sell faster progress, and let the receipt say whether a human steward or the
-controller passed it.** A receipt may never claim stewardship it did not have. A buyer can see the
-difference, which is precisely what makes the receipt worth buying.
+Even though progress is not sold, the controller will sometimes clear a gate without a human. The
+receipt must always say so: every receipt records `stampedBy`, every ledger entry records `actor`.
+A receipt may never claim stewardship it did not have. That is what keeps the guarantee — *one
+price per completed dispatch, free if the gate later invalidates it* — worth anything, and it costs
+nothing to honour because the spec already carries both fields.
 
 ## Why not the alternatives
 
