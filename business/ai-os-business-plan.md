@@ -312,6 +312,35 @@ order of strength:
 
 If none of these accumulate, there is no platform — only a product, and this section is decoration.
 
+### The hook: the entrepreneur loop
+
+**Download → interactive demo → build your first app → list it on the app market → earn.** The
+first app is free, the demo fast-forwards the waiting, and the user leaves the first session as
+somebody who owns a product for sale.
+
+This is the strongest thing in the plan, and it is strong for a reason worth being precise about:
+it answers *what accrues*. The accumulating asset is not blueprints in the abstract — it is
+**apps with receipts**, in a two-sided market where the builder brings the buyer.
+
+- **Supply:** builders list apps. Each listing carries its gate receipts — what it does, what it
+  was validated against, what it cost.
+- **Demand:** every workspace owner is a potential buyer of an app that already passed a gate.
+- **The trust layer:** a marketplace of AI-built apps has an adverse-selection problem — the buyer
+  cannot tell a good app from a plausible one. **Receipts solve exactly that.** You cannot get a
+  verified listing on Gumroad or in the App Store; you can here.
+
+So the entrepreneur is not a marketing device. The builder *is* the salesperson, which is what you
+said, and the receipts are what make the buyer willing to pay them.
+
+**Two economic conditions decide whether it works:**
+
+1. **Market density, not app count.** A market with 1,000 apps and 100 buyers pays nobody. Density
+   is why launching per-group matters: a group of 40,000 is a viable market; the internet is not,
+   at launch.
+2. **Payout is real work.** Paying builders means marketplace-facilitator tax handling, Stripe
+   Connect, refunds and disputes. It is not a feature; it is a regulated money flow. Budget for it
+   or the market is a leaderboard.
+
 ### The loop, and the one number that decides it
 
 **K = i × c**, where *i* is shares sent per user per cycle and *c* is the fraction of shares that
@@ -446,18 +475,77 @@ advertise.
 | **Cloudflare ships the efficiency** | Medium | Compete on receipts and vertical, not on hosting or tokens |
 | **Wrappers commoditise hosting** | Medium | 180 of them already do. The receipts are the thing they cannot copy |
 
-## 90 days
+## Outcomes, not progress
 
-1. **Weeks 1–2.** Instrument the free harness: cache-hit distribution, cold-start events,
-   first-successful-agent-run, and the receipt view. Measurement and marketing are the same build.
-2. **Weeks 3–5.** Publish the intelligence layer: `docs.glaudegode.com`, `gg-d1`, the docs MCP
-   server. The first public proof that the structure is real.
-3. **Weeks 4–8.** Ten design-partner conversations. Three questions: would you pay $39 for hosted
-   with receipts; is BYOK acceptable; what would you need to stop self-hosting.
-4. **Weeks 8–12.** Hosted billing: per seat, BYOK, entitlement enforced in the workspace Durable
-   Object. Stripe: one licensed per-seat Price per tier — a metered or multi-product subscription
-   cannot be updated in the Customer Portal, so customers could not self-serve seats.
-5. **Week 12.** Decide on the vertical. One, not three.
+A progress plan cannot be assessed, because by construction it defers its claims to unknowns. So
+this plan is stated as **outcome conditions**: each one is either met or not, with a probability
+attached and the evidence that anchors it.
+
+The probabilities are judgement, anchored to the nine briefs — not data. They are stated so they
+can be argued with and revised as measurement arrives.
+
+| # | Outcome | Threshold that defines success | P | Anchor |
+|---|---|---|---|---|
+| O1 | The demo completes | ≥40% of demo opens finish and build a first app | 60% | Interactive demos are cheap to finish; the drop-off is at download, not inside the demo |
+| O2 | The first app is shareable | ≥20% of first-app builders publish a public receipt permalink | 40% | Requires sharing to be one click and useful to a non-user |
+| O3 | **The loop turns** | **K ≥ 1.0** (shares/user/cycle × conversion) | **15%** | Most launches never reach K≥1. A shareable artefact plus a group channel is the best available position, and it is still a minority outcome |
+| O4 | The market seeds | ≥100 apps listed with receipts within 90 days of launch | 35% | Needs density inside groups; global launch gives none |
+| O5 | Builder revenue is real | ≥$10,000 paid out to builders in six months | 20% | Two-sided markets starve on the demand side long before the supply side |
+| O6 | The business | ≥100 paying seats (~$3.9k MRR) within 12 months | 50% | Consistent with n8n's 0.6% and a 20–50× download overstatement |
+| O7 | **The floor** | ≥10 paying seats and ≥1,000 activated users within 12 months | **85%** | A useful tool with a few paying teams, reachable without any virality at all |
+
+### How to read those together
+
+The plan has a **floor** and an **upside**, and they are not the same bet.
+
+- **O7 is the floor**, and it is likely: a genuinely useful harness, sold to ten teams who found it
+  through groups and kept it. No network effect required. ~$4.7k ARR.
+- **O3 is the upside**, and it is unlikely: a real network effect with a marketplace on top. If it
+  happens, it dwarfs everything else.
+- **Expected value = P(O7)×V(O7) + P(O3)×V(O3) + …** — and the plan is designed so that failing O3
+  does not kill O7. That is what makes failure genuinely unlikely, rather than declared
+  impossible.
+
+**On "failure is not an option":** conviction doesn't exclude failure; structure does. The way to
+make failure not an option is to make the floor near-certain and the downside survivable — one
+person, no marketing budget, no inventory, no fixed costs beyond a laptop. Then the only thing that
+can actually fail is the upside, which is the bet you want to be taking anyway.
+
+**What would move O3 from 15% to something better** — the three things a solo operator cannot
+manufacture, from brief 09: a pre-existing audience, a demo that screenshots itself inside an app
+the user already has open, and a channel already fighting over the topic. The entrepreneur loop
+supplies the second. Groups supply the third. The first is the gap.
+
+**What would move it down:** a share that requires an account, a market with no buyers, or
+automated video that burns the group channel before the product is useful there.
+
+## What would have to be true for the upside
+
+| Condition | Status today | Test |
+|---|---|---|
+| A share is useful to a non-user | Not built | Ship the receipt permalink; measure opens from non-members |
+| A group converts into workspaces | Not measured | Group → workspace conversion per channel |
+| Builders earn before buyers arrive | Unknown | Seed the first ten listings ourselves; if we can't sell ten, nobody can |
+| The gate can't be bought | **Decided — see below** | Audit that no paid path skips validation |
+| Payout is compliant | Not started | Marketplace-facilitator decision before the first sale |
+
+### The gate must not be purchasable
+
+The peer review of the demo settled a principle that turns out to be load-bearing for the entire
+business model, not just for the demo: **subscription sets a ceiling; validated progress sets a
+floor.** A paying user gets throughput, not permission. A Pro subscriber with unvalidated claims
+gets Pro capacity and prospect-level restraint.
+
+That is not a nicety. If a paid tier could skip the gate, then "completed" would be purchasable,
+and the guarantee — *one price per completed dispatch, free if the gate later invalidates it* —
+would be worthless, because the evidence behind it could be bought. **The receipts are the moat
+only while the gate is unbuyable.** Any future pricing idea that lets money past the gate is not a
+discount, it is the destruction of the product.
+
+The same review makes a related point that matters for the network effect: two customers on
+different Cloudflare accounts must still produce **comparable** receipt rows, or the shared
+reputation layer stops working across accounts. Whose D1 and R2 hold the record may vary; the shape
+of the record may not.
 
 ## Open decisions
 
