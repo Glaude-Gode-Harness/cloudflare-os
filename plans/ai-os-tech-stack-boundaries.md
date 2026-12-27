@@ -168,6 +168,57 @@ entitlement that carries an expiry, and the gateway is required only for the cap
 inherently online — routing, intelligence, marketplace. Anything else makes the sovereignty claim
 false on the first plane journey.
 
+## The gateway's two jobs: activating tools and models
+
+The gateway activates exactly two resources, and both are the upsell axis:
+
+1. **MCP access** — which servers and tools a subscriber can reach at all.
+2. **The MoE pool on Cloudflare** — which models are available, and how a task is routed between
+   them. ("MoE" here means a managed pool of specialist models selected per task, not a single
+   model's internal architecture.)
+
+Both are capability gates. Neither is a usage meter.
+
+### Activation, not provision — the rule that keeps COGS at zero
+
+**The model runs on the customer's Cloudflare account or their own key. The gateway activates and
+routes it; it never pays for the tokens.**
+
+The moment the gateway buys inference and resells it, it becomes an inference reseller: a 0–5.5%
+spread, COGS back on our P&L, and metered risk returned to the business we deliberately left. The
+boundary is one word — **activate, not provision.**
+
+The free tier falls out of this for nothing. Cloudflare's Workers AI includes **10,000 neurons per
+day free per account**. On the customer's account, that is the free tier of our intelligence —
+subsidised by Cloudflare rather than by us. Which is the rent-the-substrate rule applied to the
+free tier itself: we do not pay for the thing that makes the product free to try.
+
+### Coarse and fine capability boundaries
+
+The gateway and the Gatekeeper both bound capability, at different resolutions — and conflating
+them is how a limit ends up in the wrong place:
+
+| | **Gateway** | **Gatekeeper** |
+|---|---|---|
+| Resolution | **Coarse** | **Fine** |
+| Question | Is this capability available to this subscriber at all? | What may this agent reach, specifically? |
+| Scope | MCP servers, model pool, tier | One repository, account, file, action |
+| Enforced in | **Our code** — the customer does not have it | A separate Worker per integration |
+| Sold as | The subscription tier | Bundled with the connection |
+
+**The gateway decides which capabilities exist for you. The Gatekeeper decides which resources they
+touch.** One is a subscription decision made in code we own; the other is a capability decision made
+in code the customer can inspect. That separation is what lets the coarse gate be commercial and the
+fine gate be auditable.
+
+Which completes the three dimensions with three owners:
+
+| Dimension | Owner |
+|---|---|
+| **Visibility** | Context assembly — the harness |
+| **Capability** | **Gateway** (coarse) and **Gatekeeper** (fine) |
+| **Progress** | **Watchdog** |
+
 ## The two harnesses are opposites, which is why hosting both works
 
 This is the finding that makes the stack coherent rather than convenient.
