@@ -1,0 +1,483 @@
+From Context Windows to Governed Velocity
+
+A research framework for context-sliced AI execution, gated node containers, and platform economics
+
+Glaude Gode Harness & AI OS — Research working paper, December 24, 2026
+
+Concept and architecture: Jason Trindade
+
+Abstract
+
+Enterprise AI development is frequently treated as a problem of increasing the intelligence, context capacity, or number of agents available to a project. This paper proposes a different unit of scaling: the independently executable, evidence-bound unit of work. A system-wide meta-prompt formulates a versioned runbook from the customer's intended outcome. The runbook acts as an executable table of contents, and the Business Intelligence (BI) Platform Economics Concerns Knowledge Graph maintains the requirements, unresolved concerns, evidence, dependencies, capabilities, and provenance that make each unit of work intelligible. Deterministic indexing and retrieval assemble a bounded context slice for each eligible gated node container. A progress engine exposes independent work, a resource allocator admits it against budget and capacity, and an optional Pingora-based gateway routes authorized requests to external providers.
+
+The central hypothesis is that this architecture can increase validated outcome velocity and reduce the all-in cost of successful delivery relative to broad-context orchestration, without diminishing requirement satisfaction, authorization integrity, or customer choice. The paper defines the architecture, distinguishes its economic mechanisms, presents reproducible illustrative calculations, and specifies an experiment and telemetry framework that can measure the marginal contributions of context slicing, gating, parallel execution, adaptive allocation, network routing, and model substitution. It is a design-science and measurement proposal, not a report of completed empirical benchmarks.
+
+Keywords: context slicing; gated node containers; outcome economics; knowledge graphs; AI orchestration; resource marketplaces; Pingora; validated velocity.
+
+1. Research question and methodology
+
+Research question. Can an outcome-directed harness convert a large-context reasoning problem into a set of independently executable, appropriately informed work units so that the marginal cost of intelligence falls and validated progress accelerates as resource capacity increases?
+
+The unit of analysis is a customer-authorized software project with a fixed starting repository or system snapshot, an explicit outcome contract, and a predetermined set of observable acceptance criteria. The exchange under study is access to and fulfillment of capability-bound work: intelligence inference, code execution, data access, or an external integration. The proposed platform is the harness that organizes demand, qualifies resources, allocates execution, validates delivery and records settlement; it is distinct from the marketplace of competing providers. A request or model response is not proof of fulfillment. The primary operational liquidity event is an accepted capability delivery with a verifiable receipt; actual money settlement, where applicable, requires a distinct billing or payment record.
+
+This paper synthesizes the supplied architecture discussion and published primary material on retrieval, long-context evaluation, parallel scheduling, two-sided markets, Pingora, and Cloudflare's developer platform. Sources were reviewed on December 24, 2026. The population proposed for evaluation is a cohort of version-pinned development and external-integration jobs, not a particular geographic market. Analysis below consists of documented mechanisms, design inferences and arithmetic illustrations. No live provider performance, costs, or production deployment results have been measured for the proposed integration. Section 7 defines the empirical comparison needed to test the claim.
+
+Operational terminology is deliberately precise: capacity is the maximum number of authorized concurrent execution seats; utilization is the average number actively in use divided by that maximum; validated outcome velocity is acceptance-weighted progress per elapsed hour. Network throughput, model tokens per second, completed tool calls and agent activity are diagnostic metrics, not substitutes for outcome velocity.
+
+2. Intellectual foundations and evidence
+
+Longer context is useful when the information cannot be separated or relevant relationships are not yet known. However, greater capacity does not guarantee effective use of every token. Liu et al. experimentally found that changing the position of relevant information in long input contexts materially changed performance on retrieval and multi-document question-answering tasks. This motivates selective context construction, but the experiments do not establish the performance of the proposed coding architecture or of current models.
+
+Lewis et al. demonstrated a retrieval-augmented approach that combined parametric generation with external indexed knowledge. Gated context slicing extends the design objective beyond retrieval relevance: it makes the retrieved material versioned, dependency-aware, scoped by authorization, and associated with a node-specific proof obligation. Deterministic indexing is preferred for exact extraction (symbols, schemas, paths, references, hashes). Semantic search or reasoning may still be used when discovery cannot be reduced to mechanical extraction. Indexing identifies material; it does not by itself establish completeness, relevance, or truth.
+
+Parallel scheduling theory distinguishes total work from the length of the critical dependency path. It supplies a useful analytical bound, not a guarantee that heterogeneous agents or remote providers behave like processors in a theoretical scheduling model. Platform economics adds a separate insight: two-sided intermediaries must attract demand and supply and allocate benefits, prices and participation incentives across them. This paper applies that insight to the exchange of verified work, not to a claim that such a marketplace has already achieved network effects.
+
+Cloudflare reported in 2022 that its Pingora proxy used roughly one-third of the CPU and memory of its previous proxy infrastructure while serving over one trillion requests per day. Its architecture uses shared connection pools, asynchronous multithreading and work stealing to improve resource utilization. The open-source framework exposes programmable proxy and load-balancing APIs. Those are documented network mechanisms and historical company-reported results, not evidence that the proposed AI harness will achieve the same savings.
+
+Evidence classification
+
+What is established
+
+What remains open
+
+User-provided design
+
+Gated visibility, claim/evidence/gate structure, progress and resource-allocation proposal
+
+End-to-end implementation and benchmark results
+
+Published prior studies
+
+Retrieval, context-position sensitivity, parallel scheduling, platform intermediation
+
+Transferability to gated software-development jobs
+
+Cloudflare disclosures and documentation
+
+Network framework and relevant developer-platform primitives
+
+Integration cost, performance and route suitability in this workload
+
+Analytical illustrations
+
+Reproducible arithmetic under specified conditions
+
+Actual cost, quality, savings and speedup
+
+Proposed hypotheses
+
+Measurable claims and acceptance conditions
+
+Controlled experiments, external validity and operational risk
+
+3. Architecture: global understanding, local execution
+
+The objective is to preserve the customer's North Star without repeatedly sending the entire project to every agent. The control plane owns the graph, authorization and state transitions. The execution plane owns the bounded work. The network plane moves authorized requests efficiently. The BI layer receives evidence and outcome telemetry so that decisions can improve without replacing authoritative state with a conversation summary.
+
+Figure 1. Proposed architecture in the Cloudflare developer environment. The gated node is a logical execution contract; a physical Cloudflare Container is one optional runtime. Solid arrows carry work; dashed arrows carry evidence and telemetry back to the control plane. Pingora is an application-deployed open-source gateway, not an assumed configurable instance of Cloudflare's internal production proxy.
+
+3.1 The system-wide meta-prompt and runbook
+
+The meta-prompt operates once per relevant planning revision, not as a substitute for a scheduler. Its structured output references the approved customer outcome, requirement IDs, concerns, decision owners, falsification tests, node dependencies and acceptance evidence. A runbook compiler validates schema, missing dependencies, cycles, scope, authority and version before admitting a plan. The initial plan may contain unknowns. An unresolved concern creates a research or clarification node, not a fabricated assumption or a global pause.
+
+The runbook functions as an executable table of contents. Each entry identifies a work objective, required facts, prerequisites, evidence contract, permitted tools, resource envelope, and successor conditions. A node may branch, return for correction or terminate; a bounded repair creates a new attempt or revision with lineage rather than silently overwriting an earlier result. Requirements and acceptance tests are fixed before the work begins and changed only through an authorized versioned decision.
+
+3.2 BI Platform Economics Concerns Knowledge Graph
+
+The graph is the external system memory and the relationship model for outcome economics. It connects customer outcomes to concerns, requirements, constraints, work units, evidence, provider capabilities, costs, and decisions. It does not replace repositories, authoritative documents, or the operational ledger; it indexes and references them. Suggested typed relationships include REQUIRES, BLOCKS, RESOLVES, SUPPORTS, CONTRADICTS, SATISFIES, AUTHORIZES, PRODUCED_BY and INCURS_COST. A concern can be resolved, deferred by the accountable owner, or explicitly rejected; it cannot disappear through summarization.
+
+Deterministic scripts enumerate file trees, parse structured records and code symbols, compute hashes, locate exact line ranges, and maintain incremental indexes against pinned revisions. Every retrieved item carries a source locator, revision, content digest, timestamp and access classification. Cross-project reuse is permitted only when provenance, freshness, tenant access and applicable licenses allow it. For non-deterministic interpretation, the system records the model's claim separately from the evidence it cites. Knowledge scope and evidentiary strength remain distinct.
+
+3.3 Gated node container: visibility, progress and velocity
+
+The existing three axes are retained: X is the claim or required result, Y is the evidence supporting it (including evidence of absence where relevant), and Z is the gate deciding whether the claim meets the contract. A progress envelope makes node readiness and successor eligibility explicit, while a resource envelope controls capacity. The term container here describes a logical boundary, not necessarily an operating-system process.
+
+Node boundary
+
+Contract and enforcement
+
+Visibility
+
+Allowed evidence, context and tools; namespaced data access; no unrelated project or tenant information
+
+Progress
+
+Declared prerequisites; gate receipt; ready frontier; pending or blocked concerns; versioned decision path
+
+Resource
+
+Authorized provider classes, cost ceiling, rate and concurrency budget, execution lease and timeout
+
+Claim, evidence, gate
+
+Required result, pinned evidence, deterministic checks, bounded semantic evaluation and explicit verdict
+
+Handoff
+
+Accepted artifact digest, requirement coverage, successor unlocks and resource release
+
+The lifecycle is LOCKED → READY → LEASED → EXECUTING → SUBMITTED → VALIDATED. A failed or incomplete submission returns to a bounded repair, a wait state or a stop state. Only a validated gate changes the accepted-progress state. Closing one node releases its lease and may unlock several independent successors. If a requirement or material evidence changes, affected descendants are invalidated and re-evaluated; historical receipts remain traceable.
+
+A context slice is not merely a token window. It is an auditable manifest: node and plan version, intent excerpt and invariants, dependency receipts, relevant evidence references and bounded excerpts, permitted operations, acceptance rubric, and budget. A retrieval miss can trigger scoped expansion, explicit clarification, or a specialized cross-component reasoning node. The worker cannot broaden its own authority. This addresses the risk that local optimization produces globally incompatible outcomes.
+
+3.4 Deployment in the Cloudflare environment
+
+Technology
+
+Proposed responsibility
+
+Workers
+
+Authentication, runbook ingress, context assembly, policy enforcement and integration adapters
+
+Durable Objects / SQLite
+
+Atomic node transitions and lease admission within an object; sharded project/provider coordination
+
+D1 and R2
+
+Queryable graph projections, catalog and reporting; versioned evidence, artifacts and index material
+
+Queues and Workflows
+
+Fan-out, durable waiting, retry, scheduled recovery, reconciliation
+
+Cloudflare Containers
+
+Optional isolated worker runtimes and trusted Pingora service pool
+
+Pingora
+
+Authorized HTTP(S) proxy, upstream selection, pooling, network failover and telemetry
+
+AI Gateway
+
+Model-specific routing, budget/rate controls and fallback where applicable
+
+Access and egress controls
+
+Identity, deployment boundaries and deny-by-default outbound policy
+
+Cloudflare documents private transactional storage per Durable Object, explicitly addressable container instances, outbound interception with direct Internet disabled, and at-least-once queue delivery. Therefore strong consistency must be designed at the owner-object boundary; there is no implied atomic transaction across all objects. A provider capacity owner grants an expiring reservation idempotently, the node owner persists its assignment, and a durable reconciler resolves orphaned reservations or dispatch records. At-least-once delivery is not exactly-once execution: deduplicate by node revision and logical operation, use upstream idempotency or reconciliation before retrying ambiguous writes, and fence stale attempts from committing new state.
+
+4. Pingora and external integration velocity
+
+Pingora is not a project planner or workflow orchestrator. It is a network service framework. The analogy to the execution container is the separation of independent work and reuse of appropriate shared resources rather than duplication of state across every process. Pingora can help the harness exploit already-authorized concurrency, especially for repeated I/O-bound calls to external integrations, without having to create a new network abstraction from scratch.
+
+For an eligible operation, the allocator reserves capacity from a permitted provider class according to capability compatibility, health, observed latency, cost ceiling, concurrency and rate limits. A signed or otherwise authenticated scoped grant binds the tenant, node revision, permitted operation, destination, budget and expiry. A trusted Worker egress boundary verifies that grant, injects provider credentials outside the untrusted worker environment, and forwards only authorized requests through the selected adapter or Pingora service. A proxy's route selection stays within that grant. Transport failover must not change semantics, credentials, data residency, customer choice or operation authority. Connection pooling is valuable only when the particular data path supports reuse; benchmark actual network topology rather than assuming pooling gains transfer through every Worker intercept.
+
+The execution loop is event-driven: accepted predecessors make nodes ready; allocation selects eligible capacity; Queues dispatch work; the gateway forwards authorized requests; results and evidence return; validation updates progress; leases are released; capacity telemetry informs subsequent allocations. A slow provider imposes backpressure on affected resources rather than consuming unbounded global capacity. Provider-level concurrency, request rate, cost and tenant quotas are enforced by authoritative counters; approximate traffic metrics may guide optimization but never substitute for authorization or precise financial accounting.
+
+The default comparison is a direct Workers integration with the same safety and accounting contract. Use native AI Gateway features for eligible model traffic, if appropriate, rather than introducing unnecessary proxy hops. A custom Pingora gateway earns adoption only when observed end-to-end savings in connection setup, throughput, reliability or operational control outweigh its own runtime, maintenance, cold-start and network overhead.
+
+5. Platform economics of context slicing
+
+5.1 The marginal cost of intelligence
+
+A conventional broad-context workflow may repeatedly transmit the same requirements, repository history, files and tool descriptions to many model invocations. Context slicing converts repeat discovery into a reusable knowledge asset. Indexing and governance have real creation and maintenance costs, but the resulting information can be reused at low marginal cost when it stays valid and authorized. This is an economy of reuse, not an assumption that knowledge is free.
+
+Let M be the set of model calls in a project. For call m, let u_m, c_m and o_m denote uncached input, cached input and output tokens, respectively; p_u, p_c and p_o are the applicable dollars per million tokens. The all-in model cost is:
+
+C_model = Σ_m (p_u u_m + p_c c_m + p_o o_m) / 1,000,000.
+
+Define total delivery cost C as model cost plus indexing and refresh, retrieval, validation, orchestration, compute and network charges, external provider fees, human effort, retries/rework and allocated fixed costs. Each expense is recorded once; for example, model tokens consumed during rework are part of model cost, not an additional duplicate charge. Unsuccessful and abandoned attempts remain in the numerator.
+
+For N comparable runs using a shared index with one-time build cost F and incremental refresh cost R per run, the unit burden is F/N + R. If B is baseline variable cost per run and S is the sliced configuration's variable cost including refresh and all other incremental operating costs, the break-even number of successful-equivalent runs is N > F/(B − S), provided B > S and output quality is comparable. Cached prompts may make the baseline cheaper; claims of savings must be tested against a caching-enabled baseline at actually billed rates.
+
+5.2 Illustrative economics — not measured results
+
+Consider eight equivalent worker invocations. A broad-context approach supplies 100,000 input tokens per worker; a sliced approach supplies 12,000. Assume $2 per million uncached input tokens, no cache hits, and the same output, acceptance, external fees and all other costs. The sliced approach adds $0.15 per run of amortized index build/refresh and $0.30 per run of retrieval, governance and orchestration.
+
+Measure
+
+Broad context
+
+Context sliced
+
+Workers
+
+8
+
+8
+
+Input tokens per worker
+
+100,000
+
+12,000
+
+Total input tokens
+
+800,000
+
+96,000
+
+Input token cost
+
+$1.600
+
+$0.192
+
+Incremental indexing and governance
+
+$0.000
+
+$0.450
+
+Compared cost per run
+
+$1.600
+
+$0.642
+
+Token reduction is 704,000 / 800,000 = 88.0%. The modeled net reduction in the compared cost is $0.958 / $1.600 = 59.9%. This is not a reduction in total project cost: common costs were deliberately held equal and omitted. A low cache price, more retrieval misses, weaker outputs or higher validation overhead could narrow or reverse the advantage. The correct economic endpoint is cost per accepted customer outcome, not cost per prompt.
+
+5.3 The resource marketplace and its participants
+
+The marketplace operates across capability supply and outcome demand. Supply organizes resources before demand arrives: a provider invests in models, data rights, API contracts, infrastructure, reliability and integration; the harness invests in acceptance schemas, provider adapters, telemetry, access controls and discovery. Customers invest effort defining goals, constraints, authorization and the value of the desired outcome.
+
+Participant and journey
+
+Value contributed and received; decision authority
+
+Customer: define outcome → choose constraints/provider preferences → authorize → review → accept or decline
+
+Requirements, consent and acceptance; obtains useful work and control over cost, quality and choice. Owns scope and consequential approvals.
+
+Provider: build and qualify capability → publish terms and capacity → accept scoped work → deliver evidence → reconcile fees
+
+Supplies compute, intelligence, data or integrations; earns agreed compensation, subject to actual contract. Owns its capacity and published terms.
+
+Harness operator: organize supply → match eligible demand → allocate → validate → account
+
+Provides orchestration, graph, gating and measured execution; retains only disclosed platform charges or margin. Owns runtime policy, not customer intent.
+
+Human or AI worker: accept scoped assignment → perform work → submit evidence → remediate or release
+
+Supplies work and proof; receives authorized resources or applicable compensation. Does not acquire new authority by completing a node.
+
+The shared sequence is organize supply → publish capabilities → match customer demand → authorize a scoped engagement → fulfill and validate → settle or reject. Agreement is distinct from fulfillment and financial settlement. AI can read, explain, recommend and execute only within the corresponding grant; changes in consent, spending, provider identity or consequential actions require the authorized decision owner.
+
+A platform may offer differentiated intelligence and velocity tiers, but higher maximum concurrency is not automatically a customer benefit. Commercial incentives should reward accepted value, not token consumption, unnecessary seats, provider self-preferencing or avoidable rework. Transparent eligibility and pricing, revocable permissions, and practical equivalent alternatives are design requirements. Test whether altering provider affiliation or compensation changes routing when capability, cost, quality and preference are fixed; then change a legitimate preference as a positive control. Transparency, control and freedom of choice each receive a separate pass/fail/unknown verdict, never an average.
+
+6. Measuring velocity as verified economic output
+
+6.1 Capacity, activity, progress and critical path
+
+Let G be the versioned dependency graph of a project with fixed acceptance criteria j and preassigned nonnegative weights w_j. Weights are agreed before a run and represent outcome significance, not node count; splitting one criterion into ten nodes cannot create additional progress. Let A_j(t) equal one only when criterion j is accepted and still valid at time t, otherwise zero. Define W(t) = Σ_j w_j A_j(t). Progress is W(t)/Σ_j w_j, and validated outcome velocity over a period H > 0 hours is V = [W(t+H) − W(t)]/H. An invalidated criterion reverses progress in the interval; a duplicate pass cannot earn weight twice.
+
+Let K(t) be the maximum authorized execution seats and n(t) the number actually active. Average active seats = (1/H) ∫n(t)dt; average capacity = (1/H) ∫K(t)dt; utilization = ∫n(t)dt / ∫K(t)dt. Record peak authorized capacity separately, alongside the average number of agents in use; if average authorized capacity is zero, utilization is undefined. Time awaiting approval, provider response or quota must be classified; reserved and executing seats should not be conflated. The ready frontier is the set of independent nodes whose dependency gates, inputs and scope are satisfied. Allocation is limited by that frontier, account and tenant capacity, per-provider constraints, available budget, and conflict-free access to shared resources.
+
+Let T₁ be the sum of execution times for required work and L the duration of its critical path. With P identical workers, even an idealized schedule cannot finish sooner than max(T₁/P, L); real schedules add queues, coordination and resource constraints. The bound explains why raising capacity only helps when eligible parallel work can absorb it. After a dependency unlock increases frontier width, additional capacity becomes productive; after the frontier contracts, it should be released.
+
+Illustration. Four independent integrations require 12, 8, 15 and 6 minutes. The same final gate requires 2 minutes in either configuration. Serial completion requires 43 minutes; four-seat execution requires 15 + 2 + 1 minute of additional scheduling overhead = 18 minutes. Hypothetical speedup is 43/18 = 2.39×, or 58.1% less elapsed time. The 41 minutes of integration effort is unchanged; this isolates concurrency from inference and networking savings. Limited provider capacity or correlated dependencies would reduce the speedup.
+
+6.2 Incremental value and non-compensable constraints
+
+For comparable baseline b and treatment t, calculate ΔV = V_t − V_b, relative velocity uplift = V_t/V_b − 1 (when V_b > 0), and cost per accepted weight = ΣC / ΣW_final across all attempted projects, including failed or abandoned attempts. Also report cost per completed project and completion fraction. Net cost savings are C_b − C_t on a matched set or the corresponding difference per accepted outcome.
+
+The incremental economic value of a faster delivery can be expressed as ΔNB = (C_b − C_t) + d(T_b − T_t) − (E[L_t] − E[L_b]), where d is the customer-specific value of one hour of earlier delivery and E[L] represents estimated expected downstream liability not already counted in C. Document the method for estimating d and liability; report ranges, not fabricated values. If timing has no real economic value, set d = 0. Do not count platform revenue or a shifted provider payment as an automatic social or customer surplus gain.
+
+Marginal velocity from additional capacity is [V(P+ΔP) − V(P)]/ΔP, measured over equivalent workloads. Compare the accompanying incremental cost and risk; increase capacity only when the customer-approved economic objective improves. Mandatory security, authorization and required acceptance criteria are non-compensable: a cheaper or faster system cannot offset an unauthorized mutation, serious data disclosure or failed mandatory requirement. This is the difference between raw throughput and governed velocity.
+
+Metric
+
+Definition and evidence
+
+Validated outcome velocity
+
+Net accepted criterion weight / wall-clock hour; approved criteria and gate receipts
+
+Cost per accepted outcome
+
+All incurred cost / accepted weight or completed projects; bills, usage and labor receipts
+
+Capacity and utilization
+
+Max authorized seats, average active seats, utilization; lease and execution intervals
+
+Context economics
+
+Tokens by cache class, bytes retrieved, index/refresh cost, retrieval misses and expansion rate
+
+Rework and integrity
+
+Cost/time of invalidated, duplicate or returned attempts; gate reason and lineage
+
+Intent preservation
+
+Accepted original mandatory criteria / original mandatory criteria; authorized scope changes separately
+
+Network performance
+
+Accepted external operations per second, p50/p95 latency, errors, retry and connection reuse
+
+Isolation and liability
+
+Unauthorized requests denied, unauthorized actions observed, cross-tenant or provider fault propagation
+
+Intent preservation is reported both as mandatory-criterion coverage and the weighted satisfaction of original customer requirements. Legitimately approved scope changes receive their own version and comparison, not a silent revision of the denominator. Gate acceptance is evidence of mechanical or semantic validation, while independent holdout tests and customer acceptance protect against rubber-stamped gates.
+
+7. Empirical validation and instrumentation
+
+7.1 Comparative research design
+
+Create a reproducible suite of matched jobs: small localized code changes, cross-component changes, large-repository discovery, multiple independent integrations, and deliberately constrained or failing external services. Freeze repository SHA, dependency and evidence snapshots, task statements, acceptance-test versions, tool permissions, provider contracts, rate limits and billing period. Use synthetic data and sandboxed or replayable endpoints for fault scenarios and mutation tests. Run cold-index and warm-index cases separately; pin model versions and account for caching on both sides. Use random assignment or randomized crossover with reset state; repeat model runs to observe stochastic variation. Group results by project class, not just aggregate node count.
+
+Arm
+
+Change relative to previous arm
+
+Increment identified
+
+A
+
+Broad context, serial execution, direct integrations; same final acceptance tests
+
+Baseline
+
+B
+
+Deterministically indexed context slices, still serial, same model
+
+Context slicing
+
+C
+
+Node-level validated dependencies and enforced visibility, serial
+
+Governance and gates
+
+D
+
+Eligible parallel workers at fixed capacities (1, 2, 4, 8, 16)
+
+Parallelism and capacity curve
+
+E
+
+Adaptive provider admission, quotas, leases and backpressure
+
+Resource allocation
+
+F
+
+Replace direct integration transport with custom Pingora path
+
+Network-layer contribution
+
+G
+
+Match the F architecture with a smaller context/model where eligible
+
+Model substitution
+
+All arms must respect fundamental safety and authorization requirements; a weaker prototype may be tested only in a synthetic environment. The sequence estimates conditional incremental effects, not unique independent causal contributions. Supplement it with feasible factorial comparisons: slicing × node gating, parallelism × adaptive allocation, gateway × allocation, and model × context method. Report interaction terms and combined effects, since an enabling architecture can change the benefit of another component. Hold quality criteria, contract and provider eligibility constant. No arm can create nominal speed by accepting less work, changing the project scope, or declaring failure a success.
+
+A proposed pilot is 30 matched projects distributed across the five workload classes, with at least three randomized repetitions per feasible arm. This is a sizing assumption for initial variance estimation, not a statistical power claim. Pre-register the smallest economically meaningful effect, quality non-inferiority margin, timeout, failure handling and primary endpoint; use pilot variance to size the confirmatory experiment. Report paired project-level differences, confidence intervals (clustered or bootstrapped at project level), median/p95 time to accepted outcome, and completion rate. Include failures in cost and success denominators; treat unfinished outcomes as censored time-to-event observations, not instant completion or exclusions.
+
+7.2 A minimal event contract
+
+Use an append-only logical ledger with immutable event identifiers and a hash-linked evidence trail. Restrict delete/update privileges, archive according to the applicable retention policy, and test tamper detection. Ordinary D1 or SQLite storage alone does not establish immutability. Build reporting projections from events; reconcile them against the authoritative node and provider owners, actual bills, and accepted artifacts.
+
+Record or event
+
+Required identifiers and measures
+
+Project and plan
+
+tenant_id, project_id, outcome_version, plan_version, baseline_ref, criteria and weights
+
+Context assembled
+
+node_id, revision, slice_digest, source refs/digests, retrieval coverage, tokens, index version, elapsed_ms
+
+Node transition
+
+event_id, node_id, attempt_id, prior/new state, actor, reason, timestamp, causal parent
+
+Admission / release
+
+lease_id, provider_id, allowed operation, capacity, budget, expiry, fencing epoch, release reason
+
+External call
+
+operation_id, trace_id, node/lease IDs, method and route class, latency, status, retries, idempotency key
+
+Gate evaluation
+
+gate_id/version, evidence_digest, criterion IDs, pass/return/fail, reviewer, latency, invalidation links
+
+Cost and settlement
+
+operation_id, billed token classes, provider rate/currency, infrastructure/labor amount, settlement receipt
+
+Outcome accepted
+
+criteria and weight, artifact digest, final gate receipt, customer acceptance status, timestamp
+
+Do not store secrets, raw customer payloads or unrestricted prompts in telemetry. Use tenant-scoped access and redacted references. Keep server-side timestamps and sequence information for event order. Confirm event coverage and reconcile missing/duplicate costs before computing economic metrics. Distributed traces distinguish queue time, actual compute, model latency, network overhead and validation latency; overlapping intervals must not be naively added to estimate wall time.
+
+7.3 Decision criteria and disconfirmation
+
+H1 (context): B reduces billed input tokens and all-in cost per accepted weight relative to A without an unacceptable decrease in acceptance. H2 (gates): C reduces rework and requirement drift relative to B without net economic harm. H3 (capacity): D increases validated velocity until a dependency, contention or provider constraint binds. H4 (allocation): E reduces provider-induced delay or waste relative to fixed allocation. H5 (network): F improves the end-to-end cost, throughput or reliability of external integrations enough to justify its added complexity. H6 (model): G matches mandatory acceptance and intent requirements at lower net cost for separable work.
+
+Record confidence intervals and predeclared materiality thresholds rather than promoting a component on an isolated good run. A result that reduces tokens but increases cost per accepted outcome, causes quality loss, or introduces unauthorized behavior disproves the practical economic claim for that workload. Likewise, Pingora should not be adopted merely because its isolated proxy benchmark is faster. If direct Workers paths perform better in production topology, retain them.
+
+8. Implications, limitations and actions
+
+This design makes intelligence a demand-driven variable expense. Where rules and evidence determine an answer, buy deterministic computation; where uncertainty requires judgment, buy the appropriate intelligence. The same indexed evidence and runbook pattern can support multiple tasks, while a narrow node contract reduces redundant discovery. Increased velocity is earned through readiness, not purchased simply by increasing agent count.
+
+The architecture is not universally separable. Novel or coupled changes may require global reasoning, additional context, graph traversal or shared design decisions. Poor indexing, stale evidence, excessive slicing, gate false positives, rate-limit mismatches, context leaks and distributed state races can eliminate savings or produce incorrect outcomes. Over-partitioning can increase coordination cost. Benchmark large-context models with optimized retrieval and caching as legitimate alternatives; route cross-cutting concerns to an appropriate model and bounded synthesis step instead of imposing a universal small-context limit.
+
+The proposed marketplace has not been demonstrated to possess liquidity, network effects, or a competitive advantage. The platform must prove incremental customer benefit, provider participation and fair routing independently of its own margin. Actual API prices, licensing and deployment limits must be pinned to each experiment; historical Pingora performance is not a forecast.
+
+Accountable owner
+
+Proposed action
+
+Verification / handoff
+
+Product / customer owner
+
+Approve North Star, criteria weights, authority, cost and choice constraints
+
+Versioned outcome contract; explicit acceptance and scope-change receipts
+
+BI / research owner
+
+Index authoritative sources, maintain concerns and provenance
+
+Coverage, freshness, negative-search evidence; planning-ready finding IDs
+
+Planner / architecture owner
+
+Compile node DAG, contracts, dependencies and eligible capabilities
+
+Versioned plan, cycle/scope checks, reproducible slice manifests
+
+Execution / Watchdog owner
+
+Allocate capacity, administer leases and manage scoped repairs
+
+Dispatch and gate receipts, failure isolation tests; no redundant manual review loop
+
+Integration / network owner
+
+Compare direct Workers and Pingora paths
+
+Pinned routes, health and load experiments, authorization and retry tests
+
+Independent validation / economics owner
+
+Run matched benchmarks and reconcile cost, quality and progress
+
+Reproducible results, uncertainty estimates, acceptance evidence, recommendation to retain or redesign
+
+These handoffs represent separate milestones: discovery produces evidence, planning produces an approved specification, execution produces artifacts, validation proves the relevant claim, and economic measurement demonstrates whether the customer benefited. Completing an artifact does not establish the next milestone by implication.
+
+9. Conclusion
+
+Scaling enterprise AI need not be synonymous with scaling a model's context window. A system can instead preserve project-wide understanding as structured knowledge, expose validated progress through a dependency-aware runbook, assemble only the context required by each authorized work unit, and allocate external resources dynamically. Pingora is a candidate network layer for exploiting the resulting parallel integration traffic; Cloudflare offers primitives for state, isolation and durable execution. The economic case is conditional: the combined system must produce more verified progress per unit of time and lower cost per accepted outcome while preserving the customer's intent and authority.
+
+The proposition is not that context ceases to matter. It is that context becomes a managed, measurable resource rather than an unbounded burden placed on every model invocation. The next research objective is to demonstrate, by controlled comparison, which layers create the incremental value and under which workload conditions.

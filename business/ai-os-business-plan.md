@@ -1,235 +1,173 @@
-# AI OS — business plan (v0.1)
+# AI OS — business plan (v1.0)
 
-Status: draft, synthesised from five research briefs in `business/research/`. One brief
-(licence/trademark) is still outstanding; the compliance section is marked pending. Everything
-else is sourced. Estimates are labelled as estimates.
+Supersedes v0.1 (services/vertical). Synthesised from seven research briefs in `business/research/`,
+the *Governed Velocity* research paper, and the harness's own production telemetry. Where the
+paper and the briefs disagree, the paper wins on economics and the telemetry wins on facts.
 
-## The one-paragraph version
+## Thesis
 
-AI OS is not a hosting business. Cloudflare is building the managed product in its own
-dashboard and has named two partners for customisation, so the two obvious businesses — managed
-tenancy, and "we'll customise it for you" — are already taken. What survives is narrow and
-unglamorous: **a vertical integration business, deployed into the customer's own Cloudflare
-account, sold as a fixed-fee rollout with software attached.** Inference runs on the customer's
-own AI Gateway, which is what makes a flat per-seat price survivable at all.
+**Inference is now too cheap to be a revenue line and too variable to be a cost line.** So: give
+the harness away, let the customer bring their own model key, and charge for the runtime — seats,
+container size, concurrency. The 30× inference reduction the slicing engine delivers is the reason
+to choose this harness over the free upstream fork; it is not the meter.
 
-## What changed from the original plan
+## What the evidence changed
 
-Worth stating plainly, because the original plan was coherent and one research finding broke it.
-
-| Original assumption | What the research found | Consequence |
+| Original assumption | Finding | Source |
 |---|---|---|
-| Sell a per-customer hosted instance | Cloudflare: "We're working on bringing Cloudflare OS to the Cloudflare dashboard as a fully managed product" | The tenancy is not ours to sell |
-| Charge for branding and white-label | The `/admin` surface already does site name, logo, accent colour, announcements, agent instructions, featured blueprints, connector toggles — no redeploy | A "branded instance" fee has nothing behind it |
-| We do the customisation | Cloudflare named Presidio and Happy Cog as partners for exactly this; Presidio already sells a "Workforce AI Productivity" line | Customisation alone is a commodity with incumbents |
-| Flat per-seat pricing works | Tokens are 94–99% of marginal cost; heavy use at $40/seat is negative margin | Inference must not be ours to carry |
+| Host a per-customer instance | Cloudflare is building managed hosting; named Presidio and Happy Cog for customisation | brief 05 |
+| Charge for branding | `/admin` already does name, logo, accent, announcements, blueprints, connectors | brief 05 |
+| 1,000,000 downloads in month 1 | Off by 26× at best. Ollama's first month: 37,753. Its first 1M month was month nine | brief 06 |
+| Charge per request on the LLM | Routing someone else's tokens is a 0–5.5% business; the card fee is 4.4% of a $20 charge | brief 07 |
+| Throttle the free tier by container/agent count | Apache-2.0 self-hosted: the limit is a config value the first motivated user deletes and publishes | brief 06 |
+| Tokens are 94–99% of cost, so flat pricing dies | True at 70% cache hit and 40k context. Observed: 99.9% hit, 650K context, **$0.0032/request** | telemetry |
 
-The business plan below is what is left after those four.
+## What we sell
 
-## Position
+**The runtime.** A flat per-seat price that includes a container size and a concurrency allowance.
+The customer's model key by default; ours as a paid convenience for people who do not want to
+manage one.
 
-Three facts constrain every option:
+**The reason to buy it rather than the free fork** is the slicing engine: the same 650K-token
+context costs ~**$0.43** uncached at published rates and ~**$0.015** at the observed 99.9% cache
+hit. That ~30× is real, it is architectural, and a customer cannot reproduce it by pasting a key
+into upstream. It is the product's one genuine differentiator.
 
-1. **The base is free and stays free.** Apache-2.0, no resale restriction, one-click deploy, and
-   a starter repo with pinned releases, custom domain, custom gatekeepers and
-   `npx cf-os@latest update`. Fourteen gatekeepers ship in the box — GitHub, Google, Slack,
-   Notion, Microsoft 365, Confluence, Supabase, PagerDuty, ZoomInfo, Spotify, Home Assistant, X,
-   Email, Cloudflare API.
-2. **No licence or ecosystem moat.** Unlike n8n, there is no clause barring a competing hosted
-   service — and unlike n8n, we cannot become the licensed product, because upstream does not
-   accept contributions and owns the roadmap.
-3. **Infrastructure is not a cost line.** A 20-seat customer running ~500 gadgets costs roughly
-   $5–15/month in Workers, Durable Objects and Dynamic Workers. You cannot build margin on
-   infrastructure you do not spend.
+**Not the tokens.** See below.
 
-## What we actually sell
+## Why not per-request tokens
 
-**The vertical.** Not the workspace — the thing that makes the workspace useful on day one for
-one industry. Concretely, three deliverables per customer:
+Three independent reasons, and each alone is enough:
 
-- **Gatekeepers for their systems.** Our MCP servers and integrations, wired to their data. The
-  read-only D1 MCP server and docs server already built are the first two of these.
-- **A context library and blueprints** for the work they repeat weekly, not a generic template
-  pack.
-- **A fixed-fee rollout** into their own Cloudflare account, plus ongoing support and upgrade
-  handling — the upgrade treadmill we inherit by pinning a fork is a service we can sell,
-  because the customer does not want to run it either.
+1. **The market price for routing tokens is 0–5.5%.** Cloudflare AI Gateway passes provider prices
+   through and charges 5% only on credits bought through Unified Billing. Vercel AI Gateway charges
+   0%. OpenRouter — a pure reseller — takes 5.5%. The moment a customer can paste their own key,
+   your per-request price collapses to a convenience fee.
+2. **The payment rail costs more than the spread.** 2.9% + $0.30 on a $20 charge is 4.4%. Metering
+   tokens means collecting a fee smaller than the fee you pay to collect it.
+3. **The cost distribution is fat-tailed.** One project's week: 1,545 events, 2.46B tokens, $242.34
+   — $0.157 average. But 4 events on 2026-12-19 consumed 1.02B tokens and $159.85: 66% of the
+   week's cost in 0.26% of its events, at ~$40 each against a $0.16 average. Price on the average
+   and the tail eats you; bill the customer on it and their bill becomes as unpredictable as your
+   cost.
 
-**Not the tenancy.** Their account, their data, their bill. We are the integrator, not the
-landlord.
-
-## The wedge is already in the databases
-
-This is the part I would not have seen without reading the schema, and it is the strongest
-asset in the plan.
-
-The ten databases describe a product that already exists in data form. `glaude-gode-v2-control`
-is an **agent workforce control plane**: `agents`, `agent_seats`, `stints`, `stint_dispatch`,
-`goals`, `contracts`, `grants`, `gate_results`, `review_rounds`, `findings`, `prints`,
-`paddock_passes`, `dispatch_receipts`, `agent_events`, `task_events`. `race-team-findings` is
-its archive. `watchdog-email` and the `watchdog_relay_*` tables are its audit trail.
-
-That is not a generic AI workspace. It is **an auditable AI engineering organisation**: work is
-dispatched to agents, gated, reviewed, and receipted, with contracts and grants recording what
-each agent was permitted to do.
-
-Nobody else ships that as a data model. Cloudflare OS gives you a workspace where an agent can
-build a gadget; it does not give you a gate, a review round, a dispatch receipt, or a grant. The
-proposed vertical follows directly:
-
-> **AI engineering teams that can be audited** — sell the control plane, the gates, and the
-> watchdog, to organisations that need to prove what their agents did and were allowed to do.
-
-Buyers with that need: regulated engineering orgs, agencies delivering client work with AI, and
-anyone whose security team has already asked "who approved this?". That buyer exists, has
-budget, and is not served by a free workspace.
+The paper says the same thing in principle: *"Commercial incentives should reward accepted value,
+not token consumption."*
 
 ## Pricing
 
-A synthesis of three briefs that disagreed.
-
-| Component | Price | Rationale |
+| Component | v1 | Notes |
 |---|---|---|
-| Deployment (fixed fee) | $3,500–$15,000 depending on integrations | Pays for front-loaded integration work, which is the only thing here that is genuinely ours |
-| Per seat | $40/month, 10-seat minimum | Inside the band buyers already benchmark: Notion $20, ChatGPT Business $20, Claude Team $20, Dust €24, Retool $50 builder / $15 user |
-| Inference | **Customer's own AI Gateway and keys** | Not ours to carry. See below. |
-| Overage, only if we ever carry inference | Prepaid token top-ups, not metered | A metered subscription item breaks the Customer Portal, so customers could not self-serve seats |
+| Seat | $29–39/month | Inside the benchmark band: Notion $20, ChatGPT Business $20, Claude Team $20, Dust €24 |
+| Included container | 1 vCPU / 6 GiB | Our cost: ~$91/month at 24×7, ~$9/month at 10% duty |
+| Included concurrency | 10 concurrent agents | Market price for the primitive: E2B charges $150/month per 100 sandboxes |
+| Model | **BYOK, default** | Inference never touches our P&L |
+| Our model key | Optional, hard-capped | Convenience tier; capped, never unlimited |
+| Bundled | Backups, audit log, SSO, spend caps, DLP | The things a solo operator cannot self-host well |
 
-**Why flat per-seat works now, when brief 2 said it could not.** Brief 2 found tokens were
-94–99% of marginal cost, and it was right — for a product that pays for inference. Brief 5 found
-the answer: route inference through the customer's own AI Gateway, and the cost we carry collapses
-to Cloudflare metered services alone.
-
-| | Light | Moderate | Heavy |
-|---|---|---|---|
-| Our COGS/seat if we carry inference | $7.92 | $31.31 | $98.98 |
-| Our COGS/seat with customer inference | ~$0.15 | ~$0.23 | ~$0.49 |
-| Margin at $40/seat | ~99% | ~99% | ~99% |
-
-The customer still pays for tokens — just to their provider, on their account, at their
-negotiated rate. That is the honest trade: they keep the variable cost and the visibility, we
-keep a predictable price and a defensible margin.
-
-**If a customer insists we carry inference** (some will, for simplicity), the only survivable
-shape is a per-seat included budget with prepaid top-ups. At a flat $50/seat: light use is ~84%
-margin, moderate ~36%, heavy is negative. That is not a business, it is a subsidy with a
-dashboard.
+**The gate is capability, not a throttle.** Free is the full harness with the slicing engine
+disabled — it works, it is just expensive. Paid is the engine enabled, running server-side. You
+cannot delete a limit you do not have; you can only fail to reproduce a computation you cannot see.
+A config-file throttle on an Apache-2.0 product is decorative, and the first motivated user will
+prove it.
 
 ## Unit economics
 
-Per seat per month, at a $40 seat price with customer-carried inference:
+Observed, from the harness's own telemetry (December 2026):
 
-| Scenario | Our cost | Revenue | Gross margin |
-|---|---|---|---|
-| 10 light | ~$0.15 | $40 | ~99.6% |
-| 50 moderate | ~$0.23 | $40 | ~99.4% |
-| 200 heavy | ~$0.49 | $40 | ~98.8% |
+| Measure | Observed |
+|---|---|
+| Cache hit rate | 99.9% sustained; 99% overall on 342M tokens |
+| Context per turn | 650K–720K tokens |
+| Cost per request | $0.0032 |
+| Cost per billion tokens | $9.34 blended ($9–100 by model mix) |
+| 30 days | 43.65B tokens for $407.49 across 126,851 requests |
+| One active project | ~$1,000/month at observed rates |
 
-Which is almost too clean, and it is worth saying why: **this business has no infrastructure
-margin and no software margin. It has services margin.** The money is in the deployment fee and
-in the number of customers, not in the spread between cost and price. A plan that shows 99%
-gross margin on a $40 seat is really showing that the seat price is payment for support and
-upgrades, not for compute.
+Per paid account at $39 with BYOK:
 
-The two levers that actually move money:
+| Line | Amount |
+|---|---|
+| Revenue | $39.00 |
+| Container + Cloudflare metered | ~$9.00 |
+| Payment fee | ~$1.43 |
+| **Gross profit** | **~$28.50 (73%)** |
 
-- **Deployment fee × customers per quarter.** At $7,500 average, four customers is $30k.
-- **Retention.** At $40/seat and near-zero COGS, a 20-seat customer is $9.6k/year of almost pure
-  margin after year one. Churn is the only thing that hurts.
+Brief 07's independent estimate: 60–70% gross margin on a $29–39 seat with inference BYOK or hard
+capped; 35–45% if generous inference is included. **At 1,000 paying accounts, ~$20k/month gross
+profit.** Plan on that, not on downloads.
 
-## Model routing is a margin decision
+## Distribution reality
 
-Only relevant if we ever carry inference, but worth recording: DeepSeek V4-Pro off-peak lands at
-$2.02/$8.09/$24.27 per seat against $7.77/$31.08/$93.24 for a frontier mid-tier — roughly 4× on
-the heaviest scenario. Prompt caching halves per-turn cost; losing it doubles it. If we do carry
-tokens, model routing and cache hit rate are worth more than any infrastructure optimisation.
+| Metric | Value |
+|---|---|
+| Realistic month-1 installs | 1,000–10,000; ~40,000 if it front-pages HN and tops r/LocalLLaMA the same day |
+| Ollama, first month | 37,753 |
+| Ollama, first 1M month | month nine (2,779,062) |
+| `create-cloudflare`, monthly | 55,592 |
+| `wrangler` vs `create-cloudflare` | 4,824:1 — downloads overstate human initiations by 3–4 orders of magnitude |
+| cloudflare-os stars / forks | 12,225 / 1,550 |
+| cloudflare-os-starter forks in 4.8 months | 145 (~1.2 attempted deploys per 100 stargazers) |
+| Free→paid, Grafana | ~0.05% |
+| Free→paid, n8n | ~0.6% |
 
-## What we refuse to build
+**The honest funnel.** At 0.6% conversion, 1,000 paying accounts needs ~167,000 installs. At a
+realistic 1,000–10,000 installs in month one and compounding, that is a **two-year** target, not a
+launch quarter. Year one, from a strong launch: **6–60 paying accounts.**
 
-- **A hosted tenancy.** Cloudflare is building it, it is free to self-deploy, and it would put us
-  in a price war with a company that owns the runtime.
-- **Kernel patches.** Gatekeepers, blueprints and deployment config are the extension surfaces.
-  Every kernel change is a permanent rebase tax, and `REVIEW.md` holds that code to a standard a
-  small team cannot sustain.
-- **A second harness in v1.** DeepSeek Harness is MIT and plugin-friendly, but it is a developer
-  preview that promises breaking changes. Plugins at v1.1, not a fork now.
-- **An upstream contribution strategy.** Cloudflare's CONTRIBUTING says they are not seeking
-  outside contribution. Standing in that queue is not a plan.
-- **A free tier.** Cloudflare's free deploy already is one.
+That is not a reason to stop. It is a reason to price for it, staff for it, and not to spend
+against a million.
+
+## What must be true
+
+| Assumption | How to test it | If false |
+|---|---|---|
+| The 99.9% cache hit survives real workloads | Ship the instrumented free harness; measure hit rate by workload class | The differentiator is not real, and there is no paid product |
+| Customers will pay for runtime rather than run it themselves | 10 design-partner conversations before building billing | The business is services, not product |
+| BYOK is acceptable to buyers | Ask in the same conversations | We carry inference; margin drops to 35–45% |
+| Activation, not installs, tracks revenue | Instrument first-successful-agent-run from day one | Every growth metric is vanity |
 
 ## Risks
 
-| Risk | Severity | Why | Response |
-|---|---|---|---|
-| **Cloudflare ships the vertical too** | High | They shipped 14 gatekeepers and a managed product. The next step is opinionated templates. | Own a vertical they will not: regulated, auditable agent work. Their generic product will not encode a gate or a dispatch receipt. |
-| **"It's free, why pay you?"** | High | It is free, and the buyer will say so. | Never sell the software. Sell the integration, the rollout, and the upgrade handling. Have the answer ready in one sentence. |
-| **Presidio and Happy Cog** | Medium | Named partners, one already selling Workforce AI Productivity. | They sell horizontal workforce rollout. We sell one vertical with an audit model. Do not compete on breadth. |
-| **Fork maintenance** | Medium | Pinning a fork inherits upstream churn with no upstream support. | Sell the upgrade as a service. Keep kernel divergence at zero. |
-| **Single-founder concentration** | Medium | Services businesses are founder-shaped. | Productise the deployment: repeatable gatekeepers and blueprints, not bespoke work. |
-| **Bundled Claude Agent SDK under commercial terms** | Medium | One dependency in the harness routes to Anthropic's Commercial Terms, "including when you use it to power products and services you make available to your own customers". | Settle before the first invoice. Fallback: ship the harness without the SDK. |
-| **`Cloudflare Gatekeeper™` mark vs 22 gatekeeper packages** | Low | The fork ships packages named after a mark Cloudflare lists. | Rename ours; get a one-hour legal read on the rest. |
+| Risk | Severity | Response |
+|---|---|---|
+| **The margin is rented from a provider's cache policy** | High | Cache writes are zero, so the discount is the provider's implicit caching with the provider's TTL and price list. A pricing change moves the whole product. Own the cache: persist and rehydrate prefixes ourselves where possible. |
+| **Cloudflare ships the efficiency** | High | They own the runtime and give the base away. Compete on the engine and on the vertical receipts, not on hosting. |
+| **Fat-tail cost events** | Medium | Cache expiry on idle projects is the likely cause (hypothesis, unverified). Test whether $40 events correlate with activity gaps; if so, pre-warm on session start. |
+| **0.6% conversion** | Medium | 167k installs per 1,000 accounts. Budget for two years. |
+| **Founder-shaped services drift** | Medium | The plan is a product plan. If the first revenue is bespoke deployment, say so and price it separately — do not let it become the business. |
 
 ## 90 days
 
-1. **Weeks 1–2.** Finish the licence/trademark audit and pick the name. Nothing ships under a
-   name we cannot own.
-2. **Weeks 2–4.** Publish the intelligence layer: `docs.glaudegode.com` live, `gg-d1` and the docs
-   MCP server deployed and documented. This is the first sellable integration.
-3. **Weeks 3–6.** Build the vertical demo: the control-plane gatekeepers (dispatch, gate, review,
-   receipt) over `glaude-gode-v2-control`, with the watchdog as the audit view.
-4. **Weeks 6–10.** Two design partners at $2,000 onboarding plus $25/seat for six months,
-   converting to list. One vertical, not two.
-5. **Weeks 10–13.** Turn the deployment into a repeatable playbook. If it is not repeatable by
-   week 13, the wedge is wrong, not the execution.
+1. **Weeks 1–2.** Instrument the free harness: cache-hit distribution, cold-start events,
+   first-successful-agent-run. This is the experiment *and* the funnel, and it must ship in the
+   free tier.
+2. **Weeks 3–5.** Publish the intelligence layer: `docs.glaudegode.com`, `gg-d1`, the docs MCP
+   server. First proof the engine is real to a stranger.
+3. **Weeks 4–8.** Ten design-partner conversations. Ask three questions: would you pay $39 for
+   this runtime, is BYOK acceptable, and what would you need to stop running the free fork.
+4. **Weeks 8–12.** Build billing only for what the conversations confirm: seat + container +
+   concurrency, BYOK. Stripe: one licensed per-seat Price per tier, entitlement enforced in the
+   workspace Durable Object, never in the UI.
+5. **Week 12.** Decide: product, or services. Both are fine. Drifting between them is not.
 
 ## Open decisions
 
-1. **Which vertical, exactly?** This plan proposes auditable AI engineering. It is the schema's
-   own suggestion, but it is still a choice, and it excludes other buyers.
-2. **The product name — resolved to "AI OS",** with "compatible with Cloudflare® OS" as the one
-   attributed reference. Outstanding: a legal read on the Gatekeeper mark and the Anthropic SDK.
-   "Glaude Gode" becomes the company or the desktop shell, not the platform.
-3. **One harness or two in v1.** Recommended: one. This is the biggest scope lever.
-4. **Do we ever carry inference?** Recommended: no, except as prepaid top-ups for customers who
-   insist. The moment we carry it, the unit economics of brief 2 come back.
+1. **Product name** — "AI OS", with "compatible with Cloudflare® OS" as the single attributed
+   reference. Pending a legal read on the Gatekeeper mark and on `@anthropic-ai/claude-agent-sdk`,
+   which routes to Anthropic's Commercial Terms "including when you use it to power products and
+   services you make available to your own customers".
+2. **Is $39 the number, or is $29 with a tighter container the number?** Both clear 60% margin;
+   the difference is who you attract.
+3. **Do we carry inference at all?** Every model in this plan says no. The convenience tier is the
+   thin end of a wedge that ends in brief 07's 35–45%.
 
-## Licence and naming
+## What this plan refuses
 
-The short answer, which is better than expected: **sell it closed-source at any price, publishing
-nothing.** Apache-2.0 and MIT are permissive, and Apache-2.0 has no network clause — in its
-11,358 bytes the words "network", "remote" and "SaaS" appear zero times. That clause is AGPL's
-§13, not Apache's. Serving modified code creates no copyleft duty.
-
-**What does bind us:**
-
-- §4(a) give recipients the licence, §4(b) mark modified files with change notices, §4(c) retain
-  copyright and attribution notices. §4(d) NOTICE propagation is **not** triggered, because
-  `cloudflare-os` ships no NOTICE file.
-- Licence text at the fork root and in anything handed to a recipient. A public fork is a
-  distribution even with no binary shipped.
-
-**Trademark is the real constraint**, and it is a naming problem, not a licensing one:
-
-- **No Cloudflare mark in the product name.** "AI OS" is clean. "Cloudflare OS for X" is not.
-- **"Compatible with Cloudflare® OS"** with a ® and an attribution line at the page foot is their
-  approved phrasing. Logos need written permission — drop `logo.svg`.
-- **`Cloudflare Gatekeeper™` is a listed mark, and the fork ships 22 `gatekeeper-*` packages.**
-  Worth a lawyer's eye; renaming our own gatekeepers is cheap insurance either way.
-- No implied endorsement, anywhere.
-
-**The sleeper, and the only item that can stop us charging:** `@anthropic-ai/claude-agent-sdk`
-is licensed "SEE LICENSE IN README.md", and that README routes use to Anthropic's Commercial
-Terms — "including when you use it to power products and services you make available to your own
-customers". Settle this before the first invoice, not after.
-
-Three questions worth one billable hour: (1) can we bundle the Claude Code payload into a paid
-product, and if not is "harness without the SDK" the fix; (2) is our landing page's phrasing plus
-attribution line sufficient, or do we need permission; (3) does the fork plus an in-app notices
-page discharge §4(a)–(c), and do the 22 gatekeeper package names expose us on the Gatekeeper
-mark.
-
-## Naming, resolved
-
-**"AI OS" as the product name, with one attributed line: "compatible with Cloudflare® OS."** No
-Cloudflare marks in the product, no logo, no "for X" constructions. Pending a legal read on the
-Gatekeeper mark and the Anthropic SDK, this is shippable.
+- A hosted tenancy (Cloudflare is building it; the base is free to self-deploy).
+- Metering tokens as revenue (0–5.5% spread, below the payment rail).
+- A throttle on the free tier (Apache-2.0 self-hosted makes it decorative).
+- Kernel patches (gatekeepers, blueprints and deploy config are the extension surfaces).
+- A second harness in v1 (DeepSeek Harness is a developer preview; plugins at v1.1).
+- An upstream contribution strategy (Cloudflare is not seeking outside contribution).
+- Any spend or timeline premised on a million downloads.
