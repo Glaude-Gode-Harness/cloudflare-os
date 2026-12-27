@@ -176,6 +176,61 @@ is $400. The saving becomes a purchase above roughly $10–20k/month of inferenc
 buyer is an agent-product company (inference is COGS, so the saving lands in gross margin) or an
 enterprise (which also needs the receipts). Same buyer, same sale.
 
+## The buyer, qualified
+
+**$400/month is not a customer.** A 99% saving on $400/month is $4,752/year, against ~$19,200 of
+integration effort (20 engineer-days at $120/hour loaded). Payback: 4 years at 99%, 6.7 years at
+60%. **The buyer loses money at a price of zero.** Their rational move is to do nothing.
+
+| Segment | Monthly token bill | 99% saved/yr | Payback vs $19.2k integration | Signable? |
+|---|---|---|---|---|
+| Solo developer | $150 | $1,782 | never | No |
+| 10-person startup, all on agents | $5,000 | $59,400 | ~4 months | Marginal |
+| 100-person company | $8,000 | $95,040 | ~2.5 months | Yes |
+| Enterprise, 1,000+ | $100,000 | $1.19M | weeks | Yes |
+| Uber-class, 5,000 engineers | $2.5M | $29.7M | builds in-house | No — they build it |
+
+**The qualification line: $5,000/month of token spend** (~$60k/year). That is a 10–25 person
+engineering org fully on agents, or an AI-native startup where inference is ~20% of revenue. Below
+it, the product cannot pay for its own installation.
+
+**And the pain is live, not hypothetical:**
+
+- **79%** of firms with 1,000+ employees overran their AI budget in the past 12 months; mean
+  overspend 30.9%.
+- **83%** demand quantifiable ROI within 12 months, and 81% are adjusting AI spend now.
+- Gartner expects **>40% of agentic projects to be cancelled by end-2027** for cost, value and risk.
+- **Microsoft cancelled most internal Claude Code licences in May 2026. The reason was the bill.**
+- Uber's CTO reported $500–$2,000 per engineer per month and burned its entire 2026 AI coding
+  budget in four months.
+
+**Which gives the guarantee its real job.** A fixed price per completed dispatch is not only a
+pricing model — it *is* the ROI document that 83% of buyers say they need. The price is known
+before the work starts, so the budget cannot overrun. That is a procurement answer, not a cost
+saving, and it is the one thing a token-based competitor structurally cannot offer.
+
+### The two motions, and the trap between them
+
+The free viral user and the signable buyer are **different people**. OpenClaw's millions of
+installs produced $0; the wrappers' $19–39/month customers were a different population entirely.
+Trying to serve both with one motion is how this plan fails.
+
+- **Free tier:** bottom-up adoption. Its success metric is **not downloads** — it is the number of
+  active users who sit inside an organisation above the $5,000/month line. A million installs of
+  solo hobbyists is a vanity number with a support cost.
+- **Paid tier:** the guarantee, sold to orgs that already blew a budget and now have to show ROI.
+
+So the qualifying question on the free tier is not "did you install it" but "what is your monthly
+token bill, and who signs it."
+
+### One correction to our own telemetry
+
+Brief 11 flagged that $0.015 for a 650K-token turn implies ~$0.023/M — below the published
+$0.20/M cache-read rate — suggesting unbilled tokens. It reconciles: DeepSeek V4-Pro's off-peak
+cache read is **$0.022/M**, which gives $0.0143 for 650K. So the 30× is real, and it is a
+DeepSeek-rate phenomenon. On a frontier model the same architecture still yields ~20×, but the
+absolute saving is measured against a much higher cache-read price.
+
 ## The screenshot problem
 
 OpenClaw's virality came from a screenshot of a chat inside WhatsApp — an app the user already had
