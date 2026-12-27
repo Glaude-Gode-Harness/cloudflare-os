@@ -101,6 +101,60 @@ A cloud-hosted tenant cannot see the user's machine. So **"protect their compute
 core job — is only possible in the local topology.** The max tier is not a premium nicety. It is the
 only place that promise can be kept.
 
+## No hosting: a license, not a SaaS
+
+**Hosting is a solved problem, so it is not ours.** Cloudflare, hyperscalers and VM marketplaces
+already do it well. Building it would mean fixed cost, on-call rotation and an SRE function — the
+exact opposite of everything the stack is arranged to avoid. And it is not a broken solution in
+need of fixing.
+
+What we sell instead:
+
+| Revenue | What it is | Who runs the infrastructure |
+|---|---|---|
+| **Software license** | The max/local tier, on the customer's compute | The customer |
+| **Marketplace commission** | Per active connection, per app sale | The supplier |
+| **Agent-assisted onboarding** | The product onboards itself into the customer's Cloudflare account | The customer |
+
+Customer-hosted options: their own Cloudflare account (Workers), or a VM they spin up. **We never
+host.** The agents walk a new user through creating the Cloudflare account and deploying, which is
+friction removal — the platform strength — rather than a sales motion.
+
+### The consequence for billing: capacity, not usage
+
+**You can only meter what you operate.** No hosting means no request metering. A usage limit
+enforced inside software the customer controls is decorative — the same finding as the Apache-2.0
+throttle. So the license grants **capacity**: seats, concurrent agents, panels, marketplace rights.
+Usage is the customer's business, because the compute and the tokens are theirs.
+
+This also retires the instrumentation gap as an existential item. Cost per accepted dispatch stops
+being half of the margin ratio, because we no longer carry the cost of the dispatch.
+
+### Which moves the COGS line — and the real constraint
+
+In a license business, **support is the COGS.** A 50% gross margin means support must stay under
+half of revenue, and the only lever is that the product installs itself.
+
+Which it already does. **The rally-stage runbook *is* the installer** — preflight, acquire
+repository, install dependencies, boot runtime, verify: five sectors, five gates, agent-executed and
+human-stewarded, with a retry cost shown for each. The support-burden risk the analysis flagged as
+"free distribution overwhelms the team" is answered by something already built.
+
+### The trade, stated plainly
+
+- **Gross margin goes up** — no hosting, no metered compute, no infrastructure risk.
+- **Revenue stops recurring by default.** A license renews or it does not. **Renewal rate becomes
+  existential** in a way it never is in SaaS, and it should displace downloads on the metric list.
+- **No metered upside.** We give up revenue from a customer's heavy usage — and the risk that comes
+  with it. That is the trade, and it is the right way round for one person.
+
+### One design constraint the promise forces
+
+The local tier promises offline, local-only operation. **A license check that phones home breaks
+that promise.** So the license must be a signed artefact, verifiable offline, carrying an expiry —
+never a call to a licensing server. Anything else makes the sovereignty claim false on the first
+plane journey.
+
 ## The two harnesses are opposites, which is why hosting both works
 
 This is the finding that makes the stack coherent rather than convenient.
