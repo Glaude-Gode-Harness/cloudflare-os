@@ -154,6 +154,50 @@ economics — it is the scalability answer to the platform-economics question. L
 removal can be copied by a competitor; **risk allocation cannot, because it requires evidence, and
 evidence requires the gate.**
 
+## The measurement instrument
+
+The concern-economics specification turns this plan's two central claims into arithmetic — that
+value exists only at a gate, and that the guarantee is enforceable. Four things it settles:
+
+**It forbids double counting.** Each stage holds at most one valid local unit per track; a return
+or reopen removes prior credit; repeated acceptance replaces rather than multiplies; no agent may
+award its own benefit. Progress cannot be farmed. That is the anti-hamster-wheel mechanism, in
+code rather than in prose.
+
+**It books risk exactly once.** A track opens with zero output, zero benefit, zero realised loss
+and a documented opening forecast `R0`. The endpoint is `N = V − ΣC − A − R`, and
+`ΣΔN = N + R0` when every input is known. Never credit `R0` twice. That identity *is* the
+risk-transfer product: the opening forecast is the risk being moved, and it is booked once.
+
+**It meters at boundaries, not tokens.** Tokens appear in exactly one place — inside `C_i`, as
+"model input/output" alongside tool calls, D1 usage, review labour, failed attempts and recovery.
+The spec's own instruction is to "emit work on metered boundaries and decisions, coalescing
+provider usage by immutable receipt." **The meter is the gate; tokens are a cost line.** That
+settles the question this plan spent four revisions failing to answer.
+
+**It forbids causal claims without randomisation.** "A forecast change at review is not proof that
+review caused a later saving." Gate contribution must be estimated by randomising the optional
+intervention while required protections are held fixed. So the plan may not market gate benefits
+as causal. The honest claim is the **recorded change**, not the reason for it — and that is a
+weaker sentence in a pitch and a much stronger one in a procurement review.
+
+### The primitive generalises
+
+Two independent instantiations now exist: the five-sector rally stage, and the eight-stage concern
+ledger. Both implement the same structure — bounded visibility, bounded capability, one unit per
+gate, evidence stamped by someone other than the agent. **One is a demo. Two is a primitive**, and
+a primitive is what you can build every app from.
+
+### The two efficiency metrics we actually sell
+
+Both come from the spec, and both are "improving the efficiency of the business" expressed as a
+number:
+
+- **Stage efficiency** = `ΣΔU / ΣC` — verified units per dollar spent.
+- **Customer efficiency** = `Q_last / ΣC` — accepted output per dollar spent.
+
+Everything else in the plan is a way of moving one of those two.
+
 ## Why not the alternatives
 
 | Option | Why not |
