@@ -119,6 +119,41 @@ A receipt may never claim stewardship it did not have. That is what keeps the gu
 price per completed dispatch, free if the gate later invalidates it* — worth anything, and it costs
 nothing to honour because the spec already carries both fields.
 
+## Platform economics: where the strength is
+
+**Not price.** A platform that competes on price has already lost, because price is the one axis any
+competitor can match and any buyer can measure. Four sources of strength instead:
+
+1. **Leverage** — the platform does not do the work, it multiplies the work of participants. A
+   builder who ships an app serves every buyer without adding cost to us.
+2. **Friction removal** — the platform's job is to lower the cost of participating. This is why the
+   free download is correct: it *is* the friction-removal mechanism.
+3. **Business efficiency** — the logic layer makes each participant's business more efficient. That
+   logic is the product, not a feature of the software.
+4. **Risk and responsibility** — the hardest and most valuable. A platform is a risk-allocation
+   mechanism before it is a price mechanism: who bears the cost when work fails, who is responsible
+   when it is wrong.
+
+### The guarantee is risk transfer, not pricing
+
+*One price per completed dispatch, free if the gate later invalidates it* is not a discount and not
+a price point. It **moves the risk of non-delivery from the buyer to the operator.** That is what a
+buyer pays margin for, and it is credible only because the gate defines "completed" and the receipt
+proves it.
+
+Which resolves an axis confusion that ran through this whole plan:
+
+| Axis | Question it answers | Our answer |
+|---|---|---|
+| **Value logic** | Why is this worth paying for? | Risk transfer, leverage, efficiency |
+| **Scalability** | How does the input side grow? | Free download, one line, no friction |
+| **Price** | What does it cost? | Per completed dispatch |
+
+These are three questions, not three plans. The free download does not contradict platform
+economics — it is the scalability answer to the platform-economics question. Leverage and friction
+removal can be copied by a competitor; **risk allocation cannot, because it requires evidence, and
+evidence requires the gate.**
+
 ## Why not the alternatives
 
 | Option | Why not |
