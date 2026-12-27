@@ -42,6 +42,65 @@ hosted convenience, policy and receipts, per seat, to teams.
 **Free: the full harness, self-hosted, instrumented.** Not crippled. The evidence says a crippled
 free tier doesn't spread, and a throttle doesn't survive contact with the source code anyway.
 
+## The boundary is the market
+
+**The diagnosis: agents get boundaries in the wrong place.** Put them in prose and they are
+ignored — 90.1% of runs obey a stale instruction file. Put them nowhere and you get an unreliable
+agent with no market around it. The boundary belongs in the execution environment, where it is
+structural rather than advisory — and where it can be sold.
+
+**No boundary, no market.** A market needs a bounded choice set. If an agent can do anything,
+there is nothing to buy: no ceiling to reach, no unlock worth paying for. The market is not
+created by a product and a sign. It is created by **a limitation that bounds the agent to a
+specific environment where it can only see what is possible** — what is not possible is hidden, and
+what unlocks the next level is visible.
+
+That is not a metaphor for the pricing page. It is the same object as the enforcement layer.
+
+### The mechanism: three controllable dimensions
+
+From the rally-stage specification, each dimension is independently controlled:
+
+| Dimension | Controlled by | Mechanism |
+|---|---|---|
+| **Visibility** | Context and pace notes | Each call receives only the current sector's instructions, plus stamped evidence from passed upstream gates |
+| **Capability** | Authorized lane and withheld shoulder | Exposed tool count sets the lane width; every out-of-sector capability stays off the road |
+| **Progress** | Gate controller and human steward | Pre-checks clear a gate; only an explicit pass stamps evidence and advances the stage |
+
+### Each dimension is a product line
+
+This is the answer to "what do we charge for" — a question this plan got wrong four times, because
+it kept looking for a meter instead of looking at the boundary.
+
+| Dimension | What we sell | Examples |
+|---|---|---|
+| **Visibility** | Knowledge and context | The BI graph, the docs MCP server, project history, prior receipts |
+| **Capability** | Connectors and tools | Gatekeepers, MCP servers, app capabilities, sector unlocks |
+| **Progress** | Velocity | Parallel sectors, faster pre-checks, fewer retries, auto-cleared low-risk gates |
+
+**The free tier is a narrow lane:** one sector at a time, two tools, current context only. Paid
+widens the lane. The business earns when a user **hits a ceiling or needs a capability** and pays
+to have it solved — which is exactly what the owner described, and it is now the structure of the
+product rather than a sentence in a plan.
+
+### Why this is not the decorative throttle
+
+A config limit on an Apache-2.0 self-hosted product is deleted by the first motivated user, and
+they publish the patch. **A tool that was never exposed cannot be called by any client**, because
+the capability is composed server-side. The gate is capability, not permission — which is the only
+gate that survives someone reading the source.
+
+### The one dimension that must not be sold wholesale
+
+**Progress is the dangerous one.** If a paid tier auto-passed gates, "completed" would be
+purchasable and the guarantee — *one price per completed dispatch, free if the gate later
+invalidates it* — would be worthless.
+
+The resolution is already in the spec: every receipt records `stampedBy`, and every ledger entry
+records `actor`. **Sell faster progress, and let the receipt say whether a human steward or the
+controller passed it.** A receipt may never claim stewardship it did not have. A buyer can see the
+difference, which is precisely what makes the receipt worth buying.
+
 ## Why not the alternatives
 
 | Option | Why not |
