@@ -1,155 +1,149 @@
-# AI OS — business plan (v1.0)
+# AI OS — business plan (v2.0)
 
-Supersedes v0.1 (services/vertical). Synthesised from seven research briefs in `business/research/`,
-the *Governed Velocity* research paper, and the harness's own production telemetry. Where the
-paper and the briefs disagree, the paper wins on economics and the telemetry wins on facts.
+Supersedes v1.0 (runtime pricing) and v0.1 (services). Synthesised from nine research briefs in
+`business/research/`, the *Governed Velocity* paper, and the harness's own production telemetry.
+Four positions have been revised during this work; each revision is recorded in the table below
+rather than smoothed over.
 
 ## Thesis
 
-**Inference is now too cheap to be a revenue line and too variable to be a cost line.** So: give
-the harness away, let the customer bring their own model key, and charge for the runtime — seats,
-container size, concurrency. The 30× inference reduction the slicing engine delivers is the reason
-to choose this harness over the free upstream fork; it is not the meter.
+**The harness is free and can go viral. It will not make money. Be the wrapper that charges for
+running it — with the one thing wrappers don't have: enforced structure and an audit trail.**
 
-## What the evidence changed
+OpenClaw proved the first half: 4.6M installs in month one, 397k stars, and **$0 of revenue**.
+The money in that ecosystem went to wrappers charging $19–39/month for hosted convenience. Sell
+hosted convenience, policy and receipts, per seat, to teams.
 
-| Original assumption | Finding | Source |
+## What the evidence established
+
+| Claim | Finding | Source |
 |---|---|---|
-| Host a per-customer instance | Cloudflare is building managed hosting; named Presidio and Happy Cog for customisation | brief 05 |
-| Charge for branding | `/admin` already does name, logo, accent, announcements, blueprints, connectors | brief 05 |
-| 1,000,000 downloads in month 1 | Off by 26× at best. Ollama's first month: 37,753. Its first 1M month was month nine | brief 06 |
-| Charge per request on the LLM | Routing someone else's tokens is a 0–5.5% business; the card fee is 4.4% of a $20 charge | brief 07 |
-| Throttle the free tier by container/agent count | Apache-2.0 self-hosted: the limit is a config value the first motivated user deletes and publishes | brief 06 |
-| Tokens are 94–99% of cost, so flat pricing dies | True at 70% cache hit and 40k context. Observed: 99.9% hit, 650K context, **$0.0032/request** | telemetry |
+| 1M installs in month one is unreachable | **Withdrawn.** OpenClaw did 1.06M in eight days and ~4.6M in month one across three npm names | brief 09 |
+| Viral adoption converts to revenue | **False.** No paid tier, MIT, 501(c)(3) on donations; the founder spent $10–20k/month running it; the exit was an acqui-hire, not revenue | brief 09 |
+| — | Value was captured by wrappers: 180 startups sharing ~$320k/month; leader ~$50k; Kimi Claw $39/mo, OpenclawVPS $19/mo, Hostinger one-click | brief 09 |
+| Agents will follow written process | **False, decisively.** 90.1% of 320 runs obeyed a stale instruction file; Claude Code flagged the conflict in 79 of 80 runs and complied anyway. Detection is not compliance | brief 08 |
+| A persuasive tool description can enforce | **False.** Tool and skill descriptions rank *last* in precedence, below system prompts, project files and user turns. Only a tool's **absence** wins the argument | brief 08 |
+| Sell an enforcement MCP server to developers | **False.** Every major MCP server is free and bundled. Data access is free; governance is gated — Linear and Notion put managed auth behind Business/Enterprise, GitHub gates MCP policy at Copilot Business/Enterprise | brief 08 |
+| Enforcement has no price | **False, but not to developers.** Metorial $250/mo, Bifrost Enterprise, Zuplo bundle it; Palo Alto reportedly paid ~$140M for Portkey's MCP gateway. Buyer is an enterprise security team, per seat | brief 08 |
+| Meter tokens as revenue | **False.** Routing someone else's tokens is a 0–5.5% business; a 2.9% + $0.30 card fee is 4.4% of a $20 charge | brief 07 |
+| Throttle the free tier | **False.** Apache-2.0 self-hosted: the limit is a config value the first motivated user deletes and publishes | brief 06 |
 
 ## What we sell
 
-**The runtime.** A flat per-seat price that includes a container size and a concurrency allowance.
-The customer's model key by default; ours as a paid convenience for people who do not want to
-manage one.
+**Hosted AI OS, per seat, to teams.** Three things, bundled, none of which is the model:
 
-**The reason to buy it rather than the free fork** is the slicing engine: the same 650K-token
-context costs ~**$0.43** uncached at published rates and ~**$0.015** at the observed 99.9% cache
-hit. That ~30× is real, it is architectural, and a customer cannot reproduce it by pasting a key
-into upstream. It is the product's one genuine differentiator.
+1. **Convenience** — we run it, back it up, upgrade it, connect SSO, cap spend. This is what the
+   OpenClaw wrappers sold and what people paid $19–39/month for.
+2. **Policy** — the MCP surface as the audited choke point, plus enforcement at the sandbox
+   boundary. Not by asking agents to comply: by removing the tools that would let them not.
+3. **Receipts** — gate results, dispatch receipts, grants, contracts. Proof of what each agent did
+   and was permitted to do, from `glaude-gode-v2-control`'s own schema.
 
-**Not the tokens.** See below.
+**Free: the full harness, self-hosted, instrumented.** Not crippled. The evidence says a crippled
+free tier doesn't spread, and a throttle doesn't survive contact with the source code anyway.
 
-## Why not per-request tokens
+## Why not the alternatives
 
-Three independent reasons, and each alone is enough:
-
-1. **The market price for routing tokens is 0–5.5%.** Cloudflare AI Gateway passes provider prices
-   through and charges 5% only on credits bought through Unified Billing. Vercel AI Gateway charges
-   0%. OpenRouter — a pure reseller — takes 5.5%. The moment a customer can paste their own key,
-   your per-request price collapses to a convenience fee.
-2. **The payment rail costs more than the spread.** 2.9% + $0.30 on a $20 charge is 4.4%. Metering
-   tokens means collecting a fee smaller than the fee you pay to collect it.
-3. **The cost distribution is fat-tailed.** One project's week: 1,545 events, 2.46B tokens, $242.34
-   — $0.157 average. But 4 events on 2026-12-19 consumed 1.02B tokens and $159.85: 66% of the
-   week's cost in 0.26% of its events, at ~$40 each against a $0.16 average. Price on the average
-   and the tail eats you; bill the customer on it and their bill becomes as unpredictable as your
-   cost.
-
-The paper says the same thing in principle: *"Commercial incentives should reward accepted value,
-not token consumption."*
+| Option | Why not |
+|---|---|
+| Meter tokens | 0–5.5% spread, below the payment rail's own fee |
+| Charge for the runtime only | A commodity with published prices ($91/mo for 1 vCPU/6 GiB at 24×7) |
+| Sell the MCP server | Nobody pays a developer for one; every major one is free and bundled |
+| Throttle the free tier | Decorative on Apache-2.0 self-hosted |
+| Sell the harness | OpenClaw collected 397k stars and $0 |
 
 ## Pricing
 
-| Component | v1 | Notes |
-|---|---|---|
-| Seat | $29–39/month | Inside the benchmark band: Notion $20, ChatGPT Business $20, Claude Team $20, Dust €24 |
-| Included container | 1 vCPU / 6 GiB | Our cost: ~$91/month at 24×7, ~$9/month at 10% duty |
-| Included concurrency | 10 concurrent agents | Market price for the primitive: E2B charges $150/month per 100 sandboxes |
-| Model | **BYOK, default** | Inference never touches our P&L |
-| Our model key | Optional, hard-capped | Convenience tier; capped, never unlimited |
-| Bundled | Backups, audit log, SSO, spend caps, DLP | The things a solo operator cannot self-host well |
+| Component | Price |
+|---|---|
+| Hosted seat | $29–39/month |
+| Included | Container (1 vCPU / 6 GiB), 10 concurrent agents, backups, audit log, SSO, spend caps |
+| Model | BYOK default; ours as a capped convenience tier |
+| Self-hosted | Free, forever, full capability |
 
-**The gate is capability, not a throttle.** Free is the full harness with the slicing engine
-disabled — it works, it is just expensive. Paid is the engine enabled, running server-side. You
-cannot delete a limit you do not have; you can only fail to reproduce a computation you cannot see.
-A config-file throttle on an Apache-2.0 product is decorative, and the first motivated user will
-prove it.
+## The numbers
 
-## Unit economics
-
-Observed, from the harness's own telemetry (December 2026):
+Observed from the harness's own telemetry:
 
 | Measure | Observed |
 |---|---|
-| Cache hit rate | 99.9% sustained; 99% overall on 342M tokens |
-| Context per turn | 650K–720K tokens |
 | Cost per request | $0.0032 |
 | Cost per billion tokens | $9.34 blended ($9–100 by model mix) |
-| 30 days | 43.65B tokens for $407.49 across 126,851 requests |
-| One active project | ~$1,000/month at observed rates |
+| Cache hit | 99.9% sustained |
+| 30 days | 43.65B tokens for $407.49 |
+| Same 650K turn | ~$0.43 uncached vs ~$0.015 cached (~30×) |
 
-Per paid account at $39 with BYOK:
+At $39/seat with BYOK: ~$28.50 gross profit per seat (~73%). At 1,000 seats: ~$28k/month.
 
-| Line | Amount |
-|---|---|
-| Revenue | $39.00 |
-| Container + Cloudflare metered | ~$9.00 |
-| Payment fee | ~$1.43 |
-| **Gross profit** | **~$28.50 (73%)** |
+**The funnel, honestly.** OpenClaw's install-to-active was ~5% (500k running instances against
+9.4M monthly downloads), with daily-active near 2% — assume 20–50× overstatement on any download
+figure. So:
 
-Brief 07's independent estimate: 60–70% gross margin on a $29–39 seat with inference BYOK or hard
-capped; 35–45% if generous inference is included. **At 1,000 paying accounts, ~$20k/month gross
-profit.** Plan on that, not on downloads.
+- 1M installs → **20–50k active**.
+- At n8n's implied 0.6% conversion: **120–300 paying accounts** from a viral launch.
+- At Grafana's 0.05%: 10–25.
 
-## Distribution reality
+That is the real range. It is a business at 300 accounts (~$100k ARR), not a rocket. The wrappers'
+$320k/month across 180 companies says the ceiling on "hosted convenience" in this class is real but
+modest, and the leader takes ~$50k/month.
 
-| Metric | Value |
-|---|---|
-| Realistic month-1 installs | 1,000–10,000; ~40,000 if it front-pages HN and tops r/LocalLLaMA the same day |
-| Ollama, first month | 37,753 |
-| Ollama, first 1M month | month nine (2,779,062) |
-| `create-cloudflare`, monthly | 55,592 |
-| `wrangler` vs `create-cloudflare` | 4,824:1 — downloads overstate human initiations by 3–4 orders of magnitude |
-| cloudflare-os stars / forks | 12,225 / 1,550 |
-| cloudflare-os-starter forks in 4.8 months | 145 (~1.2 attempted deploys per 100 stargazers) |
-| Free→paid, Grafana | ~0.05% |
-| Free→paid, n8n | ~0.6% |
+## The cost claim, stated correctly
 
-**The honest funnel.** At 0.6% conversion, 1,000 paying accounts needs ~167,000 installs. At a
-realistic 1,000–10,000 installs in month one and compounding, that is a **two-year** target, not a
-launch quarter. Year one, from a strong launch: **6–60 paying accounts.**
+Two different numbers, and conflating them loses the sale:
 
-That is not a reason to stop. It is a reason to price for it, staff for it, and not to spend
-against a million.
+- **~97–99%** off the token bill on a warm, sliced turn. True, and observed.
+- **~60%** off cost per *accepted outcome*, including indexing, retrieval, governance and rework.
+  This is the paper's own §5.2 figure, and it is the number a customer can verify.
+
+Sell the 60%, prove it with the 99%. And note where 99% is worth nothing: 99% off a $407/month bill
+is $400. The saving becomes a purchase above roughly $10–20k/month of inference — which means the
+buyer is an agent-product company (inference is COGS, so the saving lands in gross margin) or an
+enterprise (which also needs the receipts). Same buyer, same sale.
+
+## The screenshot problem
+
+OpenClaw's virality came from a screenshot of a chat inside WhatsApp — an app the user already had
+open. Not a terminal. *"Nobody screenshots a successful `npm install`."*
+
+A harness does not screenshot itself. This is the highest-risk unknown in the plan and it is a
+product-design problem, not a marketing one: **the receipt view has to be the thing worth
+screenshotting.** "Here is what my agent fleet did this week, and here is the proof" is a shareable
+artefact in a way that a config file is not. If the receipt view isn't compelling, the free tier
+will not spread, and nothing downstream in this plan matters.
 
 ## What must be true
 
-| Assumption | How to test it | If false |
+| Assumption | Test | If false |
 |---|---|---|
-| The 99.9% cache hit survives real workloads | Ship the instrumented free harness; measure hit rate by workload class | The differentiator is not real, and there is no paid product |
-| Customers will pay for runtime rather than run it themselves | 10 design-partner conversations before building billing | The business is services, not product |
-| BYOK is acceptable to buyers | Ask in the same conversations | We carry inference; margin drops to 35–45% |
-| Activation, not installs, tracks revenue | Instrument first-successful-agent-run from day one | Every growth metric is vanity |
+| The receipt view is shareable | Ship it; watch organic shares | No virality; the plan is a niche product |
+| Enforcement holds without a shell bypass | Adversarial test: can an agent reach an action outside the tool layer? | MCP is a checkpoint, not a boundary; the policy story weakens |
+| Teams pay for hosted when self-host is free | 10 design-partner conversations | Wrappers are the whole market and the margin is theirs |
+| The cache margin isn't rented | Cache writes are zero — the discount is the provider's implicit caching | Provider pricing change moves the unit economics |
+| 99% cost reduction survives real workloads | Instrument cache-hit by workload class in the free tier | The differentiator isn't real |
 
 ## Risks
 
 | Risk | Severity | Response |
 |---|---|---|
-| **The margin is rented from a provider's cache policy** | High | Cache writes are zero, so the discount is the provider's implicit caching with the provider's TTL and price list. A pricing change moves the whole product. Own the cache: persist and rehydrate prefixes ourselves where possible. |
-| **Cloudflare ships the efficiency** | High | They own the runtime and give the base away. Compete on the engine and on the vertical receipts, not on hosting. |
-| **Fat-tail cost events** | Medium | Cache expiry on idle projects is the likely cause (hypothesis, unverified). Test whether $40 events correlate with activity gaps; if so, pre-warm on session start. |
-| **0.6% conversion** | Medium | 167k installs per 1,000 accounts. Budget for two years. |
-| **Founder-shaped services drift** | Medium | The plan is a product plan. If the first revenue is bespoke deployment, say so and price it separately — do not let it become the business. |
+| **No shareable demo** | Highest | The receipt view. If it doesn't screenshot, nothing else in this plan matters |
+| **Margin rented from a provider's cache policy** | High | Own the cache: persist and rehydrate prefixes rather than relying on implicit caching |
+| **Adoption without revenue** | High | OpenClaw is the cautionary case: 397k stars, $0. Paid tier from day one, not after adoption |
+| **Enforcement bypassed outside the tool layer** | Medium | Enforce at the sandbox boundary too; a shell makes MCP a checkpoint, not a boundary |
+| **Cloudflare ships the efficiency** | Medium | Compete on receipts and vertical, not on hosting or tokens |
+| **Wrappers commoditise hosting** | Medium | 180 of them already do. The receipts are the thing they cannot copy |
 
 ## 90 days
 
 1. **Weeks 1–2.** Instrument the free harness: cache-hit distribution, cold-start events,
-   first-successful-agent-run. This is the experiment *and* the funnel, and it must ship in the
-   free tier.
+   first-successful-agent-run, and the receipt view. Measurement and marketing are the same build.
 2. **Weeks 3–5.** Publish the intelligence layer: `docs.glaudegode.com`, `gg-d1`, the docs MCP
-   server. First proof the engine is real to a stranger.
-3. **Weeks 4–8.** Ten design-partner conversations. Ask three questions: would you pay $39 for
-   this runtime, is BYOK acceptable, and what would you need to stop running the free fork.
-4. **Weeks 8–12.** Build billing only for what the conversations confirm: seat + container +
-   concurrency, BYOK. Stripe: one licensed per-seat Price per tier, entitlement enforced in the
-   workspace Durable Object, never in the UI.
-5. **Week 12.** Decide: product, or services. Both are fine. Drifting between them is not.
+   server. The first public proof that the structure is real.
+3. **Weeks 4–8.** Ten design-partner conversations. Three questions: would you pay $39 for hosted
+   with receipts; is BYOK acceptable; what would you need to stop self-hosting.
+4. **Weeks 8–12.** Hosted billing: per seat, BYOK, entitlement enforced in the workspace Durable
+   Object. Stripe: one licensed per-seat Price per tier — a metered or multi-product subscription
+   cannot be updated in the Customer Portal, so customers could not self-serve seats.
+5. **Week 12.** Decide on the vertical. One, not three.
 
 ## Open decisions
 
@@ -157,17 +151,16 @@ against a million.
    reference. Pending a legal read on the Gatekeeper mark and on `@anthropic-ai/claude-agent-sdk`,
    which routes to Anthropic's Commercial Terms "including when you use it to power products and
    services you make available to your own customers".
-2. **Is $39 the number, or is $29 with a tighter container the number?** Both clear 60% margin;
-   the difference is who you attract.
-3. **Do we carry inference at all?** Every model in this plan says no. The convenience tier is the
-   thin end of a wedge that ends in brief 07's 35–45%.
+2. **$29 or $39?** Both clear 70% margin; the difference is who you attract.
+3. **Which vertical for the receipts?** `glaude-gode-v2-control` suggests auditable AI engineering.
+   Choosing it excludes other buyers, and it is the only vertical the schema already supports.
 
 ## What this plan refuses
 
-- A hosted tenancy (Cloudflare is building it; the base is free to self-deploy).
-- Metering tokens as revenue (0–5.5% spread, below the payment rail).
-- A throttle on the free tier (Apache-2.0 self-hosted makes it decorative).
-- Kernel patches (gatekeepers, blueprints and deploy config are the extension surfaces).
-- A second harness in v1 (DeepSeek Harness is a developer preview; plugins at v1.1).
-- An upstream contribution strategy (Cloudflare is not seeking outside contribution).
-- Any spend or timeline premised on a million downloads.
+- A hosted tenancy *as the product* (Cloudflare is building it; hosting alone is what 180 wrappers
+  already sell).
+- Metering tokens as revenue.
+- A throttle on the free tier.
+- Selling an enforcement MCP server to developers.
+- Kernel patches, an upstream contribution strategy, a second harness in v1.
+- Any plan that assumes adoption is revenue.
