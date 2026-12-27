@@ -198,6 +198,49 @@ number:
 
 Everything else in the plan is a way of moving one of those two.
 
+## What the system produces: verified market intelligence
+
+The demonstration is not that the system can build an app. It is that **five public surfaces were
+produced by the system** — the research site, the market case study, the product site and the
+vertical deployments — from problem identification and market review. The output of this platform
+is not software. It is **findings**.
+
+A finding has a shape, and the shape is what makes it sellable: a claim graph where every claim
+carries its source, version, locator, checked date, evidence quality, status (supported,
+contradicted, unresolved, stale) and reviewer. Conflicting claims remain separate until
+adjudicated. Prose is the customer-facing artefact; the graph is the authoritative state. The agent
+cannot redefine success because it delivered a plausible document.
+
+**The economic value is the cost of the wrong problem.** A business model pointed at the wrong
+market costs the whole build, not a fraction of it. A finding that prevents that spend is worth the
+avoided cost — which makes this a risk-transfer product again, on a different axis: the risk being
+moved is *misdirected effort*.
+
+**What accrues is the claim graph.** This is a better answer to "what accumulates" than blueprints.
+Blueprints compound within one product surface; a claim graph compounds across every domain it is
+pointed at, and it makes the next analysis cheaper than the last. It is also the only asset here a
+competitor cannot copy by forking the software, because it is the accumulated, adjudicated record
+of what turned out to be true.
+
+**The discipline that makes it credible** is the one the analysis document applies to itself: every
+finding is labelled by evidence class — founder plan, observed screenshot, published research,
+calculated illustration, proposed test. A system that can say "this is an assertion and that is a
+measurement" is producing truth in the only sense that survives scrutiny.
+
+### The one instrumentation gap
+
+The analysis names the join that would make cost-per-accepted-request computable, and it does not
+yet exist: **request ID → approved scope → calls and retries → provider invoice → worker time →
+gate → accepted outcome → refund → support time.**
+
+Without it, contribution margin is a sensitivity table rather than a number. Note the trap in the
+existing telemetry: break-even at a $49 / 50-request plan is **$0.7706 per accepted request**, while
+observed cost is $0.157–$0.335 per *event* — and an event aggregates many model calls, so the two
+are not comparable. The gap is not small and it is not closable by assumption.
+
+This is the highest-value instrumentation left, and it is the same join the concern-economics
+ledger was built to hold.
+
 ## Why not the alternatives
 
 | Option | Why not |
