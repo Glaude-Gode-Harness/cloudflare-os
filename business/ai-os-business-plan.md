@@ -46,20 +46,74 @@ free tier doesn't spread, and a throttle doesn't survive contact with the source
 
 | Option | Why not |
 |---|---|
-| Meter tokens | 0–5.5% spread, below the payment rail's own fee |
+| Meter tokens | 0–5.5% spread, below the payment rail's own fee. Pricing your own execution per request is a different business — see Pricing |
 | Charge for the runtime only | A commodity with published prices ($91/mo for 1 vCPU/6 GiB at 24×7) |
 | Sell the MCP server | Nobody pays a developer for one; every major one is free and bundled |
 | Throttle the free tier | Decorative on Apache-2.0 self-hosted |
 | Sell the harness | OpenClaw collected 397k stars and $0 |
 
-## Pricing
+## Pricing: request-based
+
+**The billing unit is a request. Not a token.** Humans don't operate on tokens; they operate on
+requests, and every consumer-facing AI product already bills that way — Cursor sells 500 fast
+requests a month, Zapier sells tasks, Twilio sells messages. Token pricing is unintelligible to a
+buyer: you cannot predict what a task will cost, so you cannot decide whether to do it.
+
+This is **not** token resale, and brief 07's objection does not apply to it. That brief killed
+selling someone else's tokens at a 0–5.5% spread. Pricing your own execution per request is a
+different business — you are selling your compute and your structure, at a price you set.
 
 | Component | Price |
 |---|---|
 | Hosted seat | $29–39/month |
-| Included | Container (1 vCPU / 6 GiB), 10 concurrent agents, backups, audit log, SSO, spend caps |
+| **Requests included** | **a monthly allowance per seat** |
+| Overage | per-request, published rate |
+| Included capacity | 1 vCPU / 6 GiB, 10 concurrent agents, backups, audit log, SSO, spend caps |
 | Model | BYOK default; ours as a capped convenience tier |
-| Self-hosted | Free, forever, full capability |
+| Self-hosted | Free, forever, full capability, unmetered |
+
+### The one thing that makes it safe: a cost ceiling per request
+
+A flat price per request is only profitable if the variance *within* a request is bounded. It
+currently is not: the fat tail is real. One project's week ran at $0.157 per event on average, but
+four events cost $159.85 — ~$40 each, against a $0.16 average. Charge a flat price per request and
+those four requests lose more than a hundred normal ones earn.
+
+The fix already exists in the architecture. The paper's §3.3 resource envelope specifies exactly
+this: *"Authorized provider classes, cost ceiling, rate and concurrency budget, execution lease and
+timeout."* **The per-node cost ceiling is what turns a request into a bounded unit of sale.** A
+request that reaches its ceiling pauses for approval or degrades to a cheaper path; it never
+silently becomes a $40 request sold for $0.02.
+
+So: the customer buys requests, the harness enforces a ceiling per request, and the token layer
+stays entirely behind the interface. Tokens remain a cost input and an internal control — never a
+line on an invoice, never a word in the marketing.
+
+### The arithmetic
+
+Observed: **$0.0032 per request**, 126,851 requests for $407.49 in 30 days.
+
+| Price per request | Gross margin (at $0.0032 cost) |
+|---|---|
+| $0.01 | ~68% |
+| $0.02 | ~84% |
+| $0.05 | ~94% |
+
+There is room. The constraint is not the price, it is the tail — which the ceiling handles.
+
+### Name the unit after the schema
+
+The databases already have the word: `stint_dispatch`, `dispatch_receipts`. **Bill in dispatches.**
+One dispatch = one unit of work handed to the fleet, which produces a receipt. That gives the
+invoice a property no competitor has: **every line maps to a receipt the customer can open.** The
+billing unit and the proof unit are the same unit.
+
+### Marketing frame
+
+Never compare to tokens — it prices you against a metric the buyer doesn't track and can't
+interpret. Compare to the thing they already buy: an engineering hour, or a line of a contractor's
+invoice. "One dispatch, one price, one receipt" is a sentence a buyer can act on. "99% cheaper than
+tokens" is a sentence they have to go and research.
 
 ## The numbers
 
