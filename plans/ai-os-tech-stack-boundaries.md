@@ -64,6 +64,43 @@ It also completes the mapping to the three controllable dimensions:
 | **Capability** | **Gatekeeper** — what the agent can reach |
 | **Progress** | **Watchdog** — whether the agent may continue |
 
+## Where Cloudflare OS runs — and why Windows is the interesting case
+
+Because Cloudflare OS is a **tenant** and not the shell, its location is a configuration rather than
+an architectural decision. The desktop points at it either way, and the same panels sit on top.
+
+| Tier | Where the tenant runs | Windows | COGS | What it can reach |
+|---|---|---|---|---|
+| Free / default | The user's Cloudflare account (Workers) | nothing to install | metered usage | everything except the local machine |
+| Max / local | `workerd` on the machine | **WSL2** | the customer's electricity | everything, including the local machine |
+| Max / local, macOS + Linux | `workerd` natively | n/a | the customer's electricity | as above |
+
+### Windows: WSL2, for two reasons
+
+**1. It preserves the boundary.** Cloudflare OS's local stack assumes POSIX: `scripts/run-local.ts`,
+pnpm, git, and literal paths like `/workspace/cloudflare-os` in its own sector specs. Making it run
+natively on Windows means path and process patches — upstream kernel work, which our own rule
+forbids. WSL2 provides a real Linux host and keeps us out of the kernel. (Native `workerd` on
+Windows does exist as a binary, so an upstream Windows path is plausible later. It is not ours to
+build.)
+
+**2. It is a better sandbox.** A WSL2 instance can be configured with `[automount] enabled=false`,
+so the agent's runtime cannot see the user's Windows files unless a specific path is mounted. That
+is exactly the isolation boundary the Watchdog supervises, and it arrives with the topology instead
+of being built.
+
+### The economic consequence
+
+The local tier carries **no inference and no hosting on our P&L** — COGS is the customer's
+electricity and hardware. It is therefore the highest gross-margin tier we can sell, which is why it
+belongs in the plan as a product line rather than as a power-user option.
+
+### The capability consequence, which is the real reason it exists
+
+A cloud-hosted tenant cannot see the user's machine. So **"protect their computer" — the Watchdog's
+core job — is only possible in the local topology.** The max tier is not a premium nicety. It is the
+only place that promise can be kept.
+
 ## The two harnesses are opposites, which is why hosting both works
 
 This is the finding that makes the stack coherent rather than convenient.
