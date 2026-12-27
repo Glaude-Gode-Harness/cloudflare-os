@@ -17,9 +17,52 @@ format, we use it. If it doesn't, we either build the layer or we don't build it
 | 1 | Cloudflare base — Workers, Durable Objects, D1, runtime | Rented | Bindings, declared per Worker | `cloudflare.config.ts` → generated `wrangler.jsonc` |
 | 2 | Stripe — licensing and subscriptions | Rented | Products, Prices, Entitlements, webhooks | `stripe_*` tables in the billing DB; one webhook Worker |
 | 3 | Cloudflare identity — login and security | Rented | Access policy on the router Worker, then the OS's own auth | `packages/workshop-backend/src/auth/config.ts`, `docs/oauth-signin.md` |
-| 4 | DeepSeek Harness — second UI layer | Rented (MIT) | A **bundle**: `dsh.bundle` in `package.json`, stacked into a profile | `$DSH_HOME/profiles/`, `cordis.patch.yml` |
-| 5 | Cloudflare OS — substrate *and* app | Rented | **Gatekeepers** (separate Workers), **blueprints** (packaged apps), the RPC API | `workshop-shared/src/gatekeeper.ts`, `bundled-blueprints/blueprints/workspace-*`, `workshop-shared/src/api.ts` |
-| 6 | AI OS Desktop + Apps API | **Ours** | Everything above it, through each layer's own seam | New packages. This is the only place we write product code |
+| 4 | DeepSeek Harness — second UI layer **and the desktop shell** | Rented (MIT) | A **bundle**: `dsh.bundle` in `package.json`, stacked into a profile. Its Electron app owns `$DSH_HOME/profiles/desktop` | `$DSH_HOME/profiles/`, `cordis.patch.yml` |
+| 5 | Cloudflare OS — workspace host, run as an app | Rented (Apache-2.0) | **Gatekeepers** (separate Workers), **blueprints** (packaged apps), the RPC API | `workshop-shared/src/gatekeeper.ts`, `bundled-blueprints/blueprints/workspace-*`, `workshop-shared/src/api.ts` |
+| 6 | AI OS Desktop panels + Apps API | **Ours** | DSH plugins for the panels; our MCP servers for intelligence | New packages. The only place we write product code |
+
+**Correction to an earlier assumption: the desktop shell is rented, not owned.** Cloudflare OS has
+no desktop application — no `apps/` directory, no Electron or Tauri dependency anywhere in the
+workspace; it is browser-only, a router Worker plus the `workshop-frontend` SPA. DeepSeek Harness
+ships one, and its architecture doc states the Electron application "ships its exact dsh production
+runtime in signed resources and owns the reserved `$DSH_HOME/profiles/desktop`."
+
+So the shell comes from DSH, and that is not a compromise — it is the only one of the two that has a
+shell at all. Which leaves **one owned layer, not two**: the panels and the Apps API. Everything
+else is rented, including the window the product lives in.
+
+## Supervision: Gatekeeper and Watchdog are different jobs
+
+The two get conflated. They answer different questions, and collapsing them is how supervision
+fails.
+
+| | **Gatekeeper** | **Watchdog** |
+|---|---|---|
+| Question | *May you?* | *What are you doing?* |
+| Object | Resources — accounts, repos, files, actions | Agents — behaviour, direction, tempo |
+| Function | Access control: grants, scopes, approvals | Behaviour control: pause, steer, stop, protect the machine |
+| Boundary it enforces | **Capability** | **Progress** |
+| Where it lives | A separate Worker per integration | A plugin in the host shell |
+
+An access list cannot notice an agent going in circles. A supervisor cannot enumerate every resource
+an agent might reach. You need both, and they belong in different layers.
+
+**The placement rule: the supervisor must live above what it supervises.** The Watchdog runs in the
+host shell, not inside the tenant. If it lived inside Cloudflare OS, an agent that confused or
+escaped its workspace would be supervised by something it can reach. Because the Watchdog is a host
+plugin, it sits above every tenant — Cloudflare OS included — and can pause, steer or kill them
+without their cooperation.
+
+That is the same principle as the audit rule from the concern-economics work: **the thing being
+watched must not hold authority over the watcher.**
+
+It also completes the mapping to the three controllable dimensions:
+
+| Dimension | Controlled by |
+|---|---|
+| **Visibility** | Context assembly — what the agent is told |
+| **Capability** | **Gatekeeper** — what the agent can reach |
+| **Progress** | **Watchdog** — whether the agent may continue |
 
 ## The two harnesses are opposites, which is why hosting both works
 
