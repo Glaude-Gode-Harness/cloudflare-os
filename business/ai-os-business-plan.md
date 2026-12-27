@@ -108,6 +108,28 @@ One dispatch = one unit of work handed to the fleet, which produces a receipt. T
 invoice a property no competitor has: **every line maps to a receipt the customer can open.** The
 billing unit and the proof unit are the same unit.
 
+### The commitment: price per completed dispatch
+
+Request-based billing is the interface. The *unoccupied position* is one step further: **a
+guaranteed price per completed task, with the refund if it doesn't pass.** Brief 10 found nobody
+sells that for agent work. The nearest proof it works is Intercom Fin at **$0.99 per resolved
+outcome, refunded if the conversation reopens** — same model, different category.
+
+The reason this is available to us and not to a gateway: a guarantee needs two things, and we have
+both.
+
+- **A definition of "completed."** The paper's gate — claim, evidence, verdict — is what makes
+  completion verifiable rather than asserted.
+- **A bound on the cost of getting there.** The §3.3 cost ceiling per node is what makes the price
+  of a completed unit knowable in advance.
+
+And a third thing nobody else has: **durable receipts**, so the refund is credible. If a gate
+receipt is later invalidated, the lineage shows it and the customer doesn't pay. Intercom can only
+refund on a reopened conversation; we can refund on evidence.
+
+So the offer is: *one price per completed dispatch, and if the gate later invalidates it, it's
+free.* That is a promise no token vendor can make, because none of them can define "done."
+
 ### Marketing frame
 
 Never compare to tokens — it prices you against a metric the buyer doesn't track and can't
@@ -164,6 +186,34 @@ product-design problem, not a marketing one: **the receipt view has to be the th
 screenshotting.** "Here is what my agent fleet did this week, and here is the proof" is a shareable
 artefact in a way that a config file is not. If the receipt view isn't compelling, the free tier
 will not spread, and nothing downstream in this plan matters.
+
+## The moat is the promise, not the price
+
+The uncomfortable finding, and the one that settles where value lives:
+
+- **The architecture is published.** Anthropic's *Code execution with MCP* reports cutting context
+  from 150,000 to 2,000 tokens — 98.7% — by presenting tools as code rather than model-visible
+  definitions, and Cloudflare published the same idea as Code Mode. Our thesis is the vendor's
+  reference architecture.
+- **The caching is a free checkbox.** Anthropic, OpenAI, Gemini and DeepSeek all publish
+  cached-input discounts of 90–98%, applied with one request field.
+- **The cost reduction is given away.** OpenRouter takes a 5.5% purchase fee and passes prices
+  through; Vercel and Cloudflare charge no markup; Cloudflare gives caching, rate limiting and
+  analytics away free. No gateway publishes a savings percentage, because none of them create one.
+
+What survives is not "we are 99% cheaper." It is:
+
+> **Sustaining a 99.9% cache hit at 650K tokens is a skill, not a SKU — and a skill is only
+> sellable as an output. The output is a guaranteed price per completed dispatch.**
+
+Which inverts the earlier framing of the fat tail. The tail is not only a risk to manage; **it is
+the product.** A customer's fear is exactly the thing the tail describes — that one task runs away
+and costs 250× the average. Bounding it is what the cost ceiling does, and a bound is what a buyer
+pays margin for. Nobody buys cheap execution from an unknown; they buy the absence of a surprise.
+
+So: the gate defines "done," the ceiling bounds the cost of "done," the receipt proves it, and the
+guarantee is what gets sold. The efficiency is how we can afford to promise it — not what we
+advertise.
 
 ## What must be true
 
