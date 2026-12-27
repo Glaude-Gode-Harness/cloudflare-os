@@ -22,21 +22,26 @@ everything else in this plan is measured against them.
 
 | Target | Value |
 |---|---|
-| **Net profit margin** | **50%** |
+| **Gross profit margin** | **50%** |
 | Margin improvement | **+15% per year**, from an affordable start |
 | Distribution cost | **$0** |
 | Marketing cost | **$0** |
 | Growth mechanism | **Network effects** |
 | Adoption | User growth, measured on activation |
 
-**These are not five goals. They are one equation:**
+The benchmark checks out: Amazon's gross margin runs ~48–49%, so 50% gross is "where Amazon is at."
+The net-versus-gross question I raised was the thing needing correction, not the target.
+
+**These are not five goals. They are one equation, and the two halves do different jobs:**
 
 ```
-net margin = 1 − (COGS / revenue) − (SG&A / revenue)
+gross margin = 1 − (COGS / revenue)                 ← the target: 50%
+net margin   = gross margin − (SG&A / revenue)      ← protected by the $0 targets
 ```
 
-- **$0 distribution** (npm, one line) and **$0 marketing** (share rate) drive SG&A toward zero.
-- **The cost ceiling per dispatch** bounds COGS.
+- **The cost ceiling per dispatch** bounds COGS. At 50% gross, COGS may be at most half of revenue.
+- **$0 distribution** (npm, one line) and **$0 marketing** (share rate) hold SG&A near zero, so net
+  margin approaches gross margin instead of leaking away in overhead.
 - **Network effects** raise revenue per unit of COGS, because a shared blueprint, app or claim
   serves every additional buyer at no added cost.
 
@@ -45,7 +50,8 @@ So the whole pricing model reduces to one inequality:
 > **price ≥ 2 × COGS per accepted dispatch**
 
 That holds at any price point, which is why the plan does not need to decide a price. It needs to
-hold the inequality while starting as affordable as possible.
+hold the inequality while starting as affordable as possible — and affordability is a low multiple,
+never a negative margin.
 
 ### The rule that makes 50% achievable: fixed cost stays flat
 
@@ -61,27 +67,27 @@ Applied here, three rules:
 3. **Build only what does not exist.** The gate, the receipt, the claim graph, the boundary.
 
 Every line item is either a variable cost or something nobody else has. That is what holds SG&A
-near zero as revenue grows — and it is the only reason 50% net is a target rather than a hope.
+near zero as revenue grows — and it is the only reason a 50% gross margin also becomes a high net
+margin rather than a number on a slide.
 
 ### Why the margin target makes the instrumentation gap existential
 
 A margin is a ratio, and **you cannot manage a ratio with one of its two terms unknown.** COGS per
 accepted dispatch is currently unmeasured: the telemetry reports cost per *event*, and an event
-aggregates many model calls. So the north star converts the instrumentation gap from a
-nice-to-have into the precondition for the entire target set. Until that join exists, "50% net" is
-a slogan.
+aggregates many model calls. Gross margin is *defined* by COGS, so the missing join is not a
+reporting nicety — it is half the target. Until it exists, "50% gross" is a slogan.
 
 ### One ambiguity worth settling now
 
 "+15% annually" is either **15 percentage points** or **15% relative**:
 
-| Reading | From 20% margin |
+| Reading | From an affordable start (~23% gross) |
 |---|---|
-| +15 pp per year | 35% → **50% in two years** |
-| +15% relative per year | 23% → 26.5% → 30.5% → 35% → 40% → 46% → **~53% in seven years** |
+| +15 pp per year | 38% → **53% in two years** |
+| +15% relative per year | 26.5 → 30.4 → 35 → 40.2 → 46.3 → **~53% in six years** |
 
-The two readings imply very different pricing decisions today. Decide which, rather than leaving it
-to interpretation.
+Two years and six years imply very different answers to "how affordable is the affordable start."
+Decide which, rather than leaving it to interpretation.
 
 ## What the evidence established
 
