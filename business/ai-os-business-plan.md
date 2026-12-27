@@ -103,6 +103,83 @@ Decide which, rather than leaving it to interpretation.
 | Meter tokens as revenue | **False.** Routing someone else's tokens is a 0–5.5% business; a 2.9% + $0.30 card fee is 4.4% of a $20 charge | brief 07 |
 | Throttle the free tier | **False.** Apache-2.0 self-hosted: the limit is a config value the first motivated user deletes and publishes | brief 06 |
 
+## The stack is the capital strategy
+
+Six layers. The question that matters about each is not what it does — it is **who pays to
+maintain it.**
+
+| # | Layer | Owner | Cost shape |
+|---|---|---|---|
+| 1 | Cloudflare base — Workers, Durable Objects, D1, runtime | **Rented** | variable, per usage |
+| 2 | Stripe — licensing and subscriptions | **Rented** | ~2.9% variable |
+| 3 | Cloudflare identity — login and security | **Rented** | variable, per seat |
+| 4 | DeepSeek Harness — second UI layer | **Rented** (MIT) | $0 |
+| 5 | AI OS Desktop — the customer-facing shell | **Ours** | fixed — our time |
+| 6 | AI OS Apps API — the eight Chat+X surfaces | **Ours** | fixed — our time |
+
+Four rented, two owned. Everything below the surface is somebody else's R&D budget, and every
+improvement to it arrives without us paying for it.
+
+### Why that is a capital decision, not a taste decision
+
+Owning layers 1–4 means employing the people who build them: runtime engineers, SREs, security
+engineers, payments engineers, auth engineers, model engineers. Fifteen to twenty-five people at
+roughly $200k loaded is **$3–5M a year before infrastructure.** A $10M round buys about two years
+of that.
+
+Renting them costs ~2.9% on payments and metered usage on everything else, with **zero fixed cost**.
+The same functional surface, at roughly a thousandth of the fixed cost.
+
+> The wrong stack here is not an engineering mistake. It is a $10M mistake.
+
+### The two things we own are the two things nobody else has
+
+The desktop shell and the Apps API are the only layers that require building. Both are *surface*:
+search, view, open, close, menus, voice, kernel and shell settings, and the eight Chat+X views.
+Everything they call — identity, billing, execution, models — is rented.
+
+So the answer to "are we fixing the underlying platform, or adding intelligence?" is neither.
+**We add intelligence at the surface and rent the substrate.** Competing on the substrate is the
+$10M path. Adding intelligence at the surface is the one-computer path.
+
+### The ingenuity: both harnesses are apps, not dependencies
+
+Cloudflare OS and DeepSeek Harness are both **installed as apps** inside the desktop, after the
+Cloudflare login. That inverts the usual dependency, and it is the cleverest structural decision in
+the whole design:
+
+- A platform that is a *fork of its supplier* can be killed by the supplier's next release.
+- A platform that **hosts** its suppliers cannot. If Cloudflare ships a better harness, that is a
+  better app in our desktop. If DeepSeek breaks, we ship the previous version. Neither is
+  load-bearing.
+
+That is the platform move made properly: **be the layer others plug into, not the layer that does
+the work.** It also retires the "don't bet on either harness" problem — not by picking one, but by
+hosting both. A third harness later is just another app.
+
+### The business runs on its own product
+
+Every function this plan needs — market research, business models, documentation, deployment, the
+claim graph — was produced by the system being sold. That is not a marketing story; **it is the
+SG&A line.**
+
+> **The company is a customer of its own product.**
+
+So SG&A scales with the product's efficiency rather than with headcount. That is the only reason
+$0 marketing and $0 distribution are targets rather than wishes, and it is why one person can stand
+up the business: the marginal cost of a new business function is approximately the cost of asking
+for it.
+
+### The tension this exposes
+
+The stack says rent the substrate. The `cloudflare-os` fork currently patches the kernel — the
+disposition ledger stack, the Overseer alarm change, and more. That is **owned-layer work performed
+at rented-layer prices**: every kernel commit is a rebase cost with no revenue attached, and it is
+the one place this plan contradicts its own stack.
+
+The stack is right. The repo has drifted from it. That is what chunk C2 in the northstar runbook
+exists to measure and reduce.
+
 ## What we sell
 
 **Hosted AI OS, per seat, to teams.** Three things, bundled, none of which is the model:
