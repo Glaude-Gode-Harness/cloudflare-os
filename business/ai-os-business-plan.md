@@ -209,6 +209,60 @@ pricing model — it *is* the ROI document that 83% of buyers say they need. The
 before the work starts, so the budget cannot overrun. That is a procurement answer, not a cost
 saving, and it is the one thing a token-based competitor structurally cannot offer.
 
+### What real contracts look like — and the corrected payback
+
+Brief 11 sized the buyer from per-employee AI spend and concluded a four-year payback. That was
+the right arithmetic on the wrong unit. The unit is the token contract:
+
+| Segment | Average annual Anthropic contract | Monthly | 60% saved/yr | Payback vs $19.2k |
+|---|---|---|---|---|
+| SMB, 50–1,000 employees | **$111,364** | ~$9,280 | $66,818 | **~3.4 months** |
+| Enterprise, 1,000+ | **$221,684** | ~$18,470 | $133,010 | **~1.7 months** |
+
+So the $5,000/month qualification line is not a narrow niche — it is the *entry* to a segment
+whose average deal is 2–4× that. Caveat: those figures are contract value (seats plus metered
+tokens), not pure inference, so treat the payback as a range of 2–6 months rather than a point.
+
+Reference rates for the arithmetic: cross-vendor average $2.65/M input and $13.31/M output;
+Anthropic list $2/$10 (Sonnet 5.6), $4/$20 (Opus 5.6); market median across OpenRouter models
+$0.14–$1.50/M input.
+
+### The benchmark is the discount ceiling, not list price
+
+This is the most useful number in the entire engagement for the sales conversation.
+
+**The best discount an enterprise can negotiate from Anthropic is 30%** — and that requires
+roughly $500,000+/year of committed spend. Prepaid and high-volume agreements otherwise land at
+10–15%. So:
+
+> A 60% reduction is **twice** the best discount procurement can negotiate, and a 99% reduction is
+> **more than three times** it.
+
+That reframes the comparison. The buyer's alternative is not list price — it is their negotiated
+rate, which they worked to get and are proud of. The pitch is not "we are cheaper than Anthropic."
+It is "**you cannot negotiate your way to this.**" No amount of procurement effort closes a 60–99%
+gap when the vendor's own ceiling is 30%.
+
+### The cap cliff — and why the renewal window is the only door
+
+Anthropic enforces hard caps on discounted prepaid tokens: once an enterprise exhausts its
+contracted pool, additional usage **immediately reverts to full list price** until a new commitment
+is negotiated.
+
+That cliff is the specific pain a fixed price per completed dispatch removes. There is no pool to
+exhaust and no reversion, because the price is per completed dispatch and the dispatch has a cost
+ceiling behind it.
+
+It also tells us when to sell. **An enterprise that just signed a $500k commitment is the worst
+prospect for twelve months** — switching means writing off the commitment, and the sunk cost is
+psychologically louder than the saving. The best prospect is:
+
+- approaching renewal, or
+- already past its cap and paying list, or
+- running a project that has to show ROI inside 12 months and cannot risk a variable bill.
+
+Qualify on renewal date before qualifying on anything else.
+
 ### The two motions, and the trap between them
 
 The free viral user and the signable buyer are **different people**. OpenClaw's millions of
