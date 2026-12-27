@@ -285,6 +285,107 @@ cache read is **$0.022/M**, which gives $0.0143 for 650K. So the 30× is real, a
 DeepSeek-rate phenomenon. On a frontier model the same architecture still yields ~20×, but the
 absolute saving is measured against a much higher cache-read price.
 
+## Platform economics: the growth model
+
+**Recorded constraint: little to no marketing budget, and no human sales motion.** This is not a
+scaling-down of a sales plan; it is a different machine. The growth engine is the network effect,
+the only lever is share rate, and the team's focus is the velocity of that loop. A sales call is
+what a company with a budget does. A platform acquires its first million users by making each one
+worth more than the last.
+
+### What has to accumulate
+
+A network effect requires that **each new user makes the product more valuable to existing users.**
+Downloads do not do that. OpenClaw reached 4.6M installs and created no network effect, because a
+tool is not a network — nothing one user did made the product better for the next.
+
+So the first question is not "how do we get users" but **"what accrues?"** Three candidates, in
+order of strength:
+
+1. **Blueprints** — an indirect effect. Every shared blueprint makes the next user's first hour
+   more valuable. This is the WordPress-plugin and Shopify-theme effect, and it is the strongest
+   available because it compounds without a central operator.
+2. **Receipts and reputation** — a direct effect. A dispatch receipt is evidence; evidence
+   accumulates into a track record that has value when hiring, contracting, or proving compliance.
+3. **Group context** — the more of a team inside one workspace, the richer the context library and
+   the higher the cost of leaving.
+
+If none of these accumulate, there is no platform — only a product, and this section is decoration.
+
+### The loop, and the one number that decides it
+
+**K = i × c**, where *i* is shares sent per user per cycle and *c* is the fraction of shares that
+convert into an active user.
+
+- **K > 1:** exponential. The launch matters far less than it looks.
+- **K < 1:** decay. No launch budget fixes it, which is why having none is not a disadvantage.
+
+Share rate is therefore not a growth metric among others; it is the only existential one.
+Instrument it before anything else in this plan.
+
+**The loop must be a byproduct of use, not an ask.** Every dispatch already produces a receipt.
+The receipt is the shareable object — which is why the receipt view is simultaneously the product's
+proof and its distribution mechanism. Nothing needs to be "marketed"; something needs to be worth
+passing on.
+
+### Built in, not bolted on
+
+Four product requirements that follow directly from the loop:
+
+- **Every receipt has a public, read-only permalink.** No account, no login, no email capture.
+- **Every blueprint has one-click "use this"** that works before signup.
+- **Invitations are scoped to a group, not to a person** — you invite a team, not an individual.
+- **The shared artefact must be useful to someone who never signs up.**
+
+That last rule is the whole game. **Share to non-users.** A share whose value requires an account
+converts near zero, and it is the most common way a "viral" product measures viral traffic and
+converts none of it.
+
+### Cold start: borrow density, don't manufacture it
+
+Launching into ten existing AI groups totalling 15M+ users is the correct instinct — density
+already exists there, and manufacturing density is the expensive way to solve the cold start.
+
+But a group launch produces a **spike, not a network**, unless the group ends up sharing *inside*
+the product. So the question to answer for each group is: **what can they do in AI OS that they
+cannot do in the group?** The answer has to be: share a blueprint and a receipt set with each
+other, in a place the group already trusts. Group → workspace conversion is the critical step, and
+it is the metric that tells you whether the group strategy is working.
+
+### Why hosted is where the network lives
+
+This is the economic reason the free/paid split finally coheres.
+
+A self-hosted instance is a **network of one**. Blueprints do not cross instances, receipts are not
+comparable, reputation does not accumulate. The network effect is a property of the hosted tier —
+which is what makes hosted worth paying for beyond convenience, and what survives someone forking
+the code: **they can fork the software, not the network.**
+
+That is a stronger answer than "we run it for you," and it is the one that holds up when a customer
+says the base is free.
+
+### Honest risks, stated as economics
+
+| Risk | Why it bites |
+|---|---|
+| **Multi-homing** | A user can run Cloudflare OS and AI OS side by side. Multi-homing weakens network effects. Single-homing must come from accumulated context and reputation, never from lock-in. |
+| **Fragmentation** | Apache-2.0 means forks. A fork that stays outside the network is harmless; a fork that splits shared blueprints destroys the indirect effect. |
+| **Congestion** | More users means support load and model contention. Negative network effects are real and arrive before positive ones are visible. |
+| **Channel burn** | Automated avatar video into message boards reads as spam if it lands before the product is useful there. You get one pass at ten groups. |
+| **Sharing that requires an account** | The most common failure mode: shares that only work for members. Measures traffic, converts nothing. |
+
+### Metrics, in priority order
+
+1. **K (share rate)** — the existential number
+2. **Cycle time** — hours from first use to first share
+3. **Group → workspace conversion**
+4. **Activated users per group** (first successful dispatch)
+5. **Downloads** — last, and only as a denominator
+
+Note what is absent: impressions, followers, views. Automated video into YouTube and Facebook buys
+attention, and attention is necessary but not sufficient. It does not create a network effect, and
+treating it as the growth engine is how a platform plan quietly becomes a content plan.
+
 ## The screenshot problem
 
 OpenClaw's virality came from a screenshot of a chat inside WhatsApp — an app the user already had
