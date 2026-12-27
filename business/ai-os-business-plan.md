@@ -14,6 +14,75 @@ OpenClaw proved the first half: 4.6M installs in month one, 397k stars, and **$0
 The money in that ecosystem went to wrappers charging $19–39/month for hosted convenience. Sell
 hosted convenience, policy and receipts, per seat, to teams.
 
+## The north star
+
+Targets, not prices. A hypothetical price is a moving target with no correct answer — unfalsifiable,
+and impossible for anyone to mentally connect with. These are fixed points to steer toward, and
+everything else in this plan is measured against them.
+
+| Target | Value |
+|---|---|
+| **Net profit margin** | **50%** |
+| Margin improvement | **+15% per year**, from an affordable start |
+| Distribution cost | **$0** |
+| Marketing cost | **$0** |
+| Growth mechanism | **Network effects** |
+| Adoption | User growth, measured on activation |
+
+**These are not five goals. They are one equation:**
+
+```
+net margin = 1 − (COGS / revenue) − (SG&A / revenue)
+```
+
+- **$0 distribution** (npm, one line) and **$0 marketing** (share rate) drive SG&A toward zero.
+- **The cost ceiling per dispatch** bounds COGS.
+- **Network effects** raise revenue per unit of COGS, because a shared blueprint, app or claim
+  serves every additional buyer at no added cost.
+
+So the whole pricing model reduces to one inequality:
+
+> **price ≥ 2 × COGS per accepted dispatch**
+
+That holds at any price point, which is why the plan does not need to decide a price. It needs to
+hold the inequality while starting as affordable as possible.
+
+### The rule that makes 50% achievable: fixed cost stays flat
+
+The Amazon lesson is not "spend more." It is **convert fixed cost into variable cost** — service
+workers and rental trucks rather than trucks and employees — and **build only what does not
+already exist.**
+
+Applied here, three rules:
+
+1. **Do not build what exists.** Cloudflare OS, DeepSeek Harness, Stripe, Cloudflare Access.
+2. **Make everything variable.** No sales team, no marketing spend, no distribution cost, no owned
+   infrastructure.
+3. **Build only what does not exist.** The gate, the receipt, the claim graph, the boundary.
+
+Every line item is either a variable cost or something nobody else has. That is what holds SG&A
+near zero as revenue grows — and it is the only reason 50% net is a target rather than a hope.
+
+### Why the margin target makes the instrumentation gap existential
+
+A margin is a ratio, and **you cannot manage a ratio with one of its two terms unknown.** COGS per
+accepted dispatch is currently unmeasured: the telemetry reports cost per *event*, and an event
+aggregates many model calls. So the north star converts the instrumentation gap from a
+nice-to-have into the precondition for the entire target set. Until that join exists, "50% net" is
+a slogan.
+
+### One ambiguity worth settling now
+
+"+15% annually" is either **15 percentage points** or **15% relative**:
+
+| Reading | From 20% margin |
+|---|---|
+| +15 pp per year | 35% → **50% in two years** |
+| +15% relative per year | 23% → 26.5% → 30.5% → 35% → 40% → 46% → **~53% in seven years** |
+
+The two readings imply very different pricing decisions today. Decide which, rather than leaving it
+to interpretation.
+
 ## What the evidence established
 
 | Claim | Finding | Source |
@@ -288,17 +357,18 @@ So: the customer buys requests, the harness enforces a ceiling per request, and 
 stays entirely behind the interface. Tokens remain a cost input and an internal control — never a
 line on an invoice, never a word in the marketing.
 
-### The arithmetic
+### The arithmetic, as a constraint rather than a price list
 
-Observed: **$0.0032 per request**, 126,851 requests for $407.49 in 30 days.
+Observed: **$0.0032 per request** on the 43.65B-token window; **$0.157–$0.335 per event** on the
+Team dashboard window. Neither is COGS per accepted dispatch, because an event aggregates many
+model calls — that is the instrumentation gap above, and it is the one number that matters.
 
-| Price per request | Gross margin (at $0.0032 cost) |
-|---|---|
-| $0.01 | ~68% |
-| $0.02 | ~84% |
-| $0.05 | ~94% |
+The constraint, from the north star: **price ≥ 2 × COGS per accepted dispatch.** Starting
+affordable means starting near the boundary, not below it. The rule is absolute:
 
-There is room. The constraint is not the price, it is the tail — which the ceiling handles.
+> **Never sell a dispatch below its measured COGS.** Affordability is a low multiple, not a
+> negative margin. A product that loses money on its best customers does not become profitable by
+> acquiring more of them.
 
 ### Name the unit after the schema
 
